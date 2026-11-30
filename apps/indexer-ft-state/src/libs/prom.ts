@@ -30,9 +30,29 @@ export const audit = {
     name: 'ft_state_audit_pending_backlog',
     registers: [register],
   }),
-  rpcCallsTotal: new client.Counter({
-    help: 'Total number of RPC calls made by the audit loop',
-    name: 'ft_state_audit_rpc_calls_total',
+  statusContracts: new client.Gauge({
+    help: 'Number of contracts per audit status',
+    labelNames: ['status'],
+    name: 'ft_state_audit_status_contracts',
+    registers: [register],
+  }),
+  untrackedContracts: new client.Gauge({
+    help: 'Number of untracked contracts per reason',
+    labelNames: ['reason'],
+    name: 'ft_state_untracked_contracts',
+    registers: [register],
+  }),
+};
+
+export const capture = {
+  candidateRowsTotal: new client.Counter({
+    help: 'Total number of balance rows recorded',
+    name: 'ft_state_candidate_rows_total',
+    registers: [register],
+  }),
+  classifiedContracts: new client.Gauge({
+    help: 'Number of contracts currently classified as FT from deployed code',
+    name: 'ft_state_classified_contracts',
     registers: [register],
   }),
 };

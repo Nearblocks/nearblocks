@@ -67,6 +67,9 @@ const discoverTokens = async (
         ?::BIGINT
       FROM
         ft_state_balances s
+        JOIN ft_state_layouts l ON l.contract = s.contract_account_id
+        AND l.status = 'decided'
+        AND l.key_prefix = s.key_prefix
         LEFT JOIN ft_meta m ON m.contract = s.contract_account_id
       WHERE
         s.affected_account_id = ?
@@ -112,15 +115,21 @@ const foldBalances = async (
         SELECT generate_series(?::BIGINT, ?::BIGINT, 86400000) AS date
       ),
       readings AS (
-        SELECT contract AS token, date, absolute_amount AS amount
-        FROM account_ft_balances
+        SELECT b.contract AS token, b.date / 1000000 AS date, b.absolute_amount AS amount
+        FROM account_ft_balances b
+          JOIN ft_state_layouts l ON l.contract = b.contract
+          AND l.status = 'decided'
+          AND l.key_prefix = b.key_prefix
         WHERE
-          account = ?
-          AND date >= ?
-          AND date <= ?
-          AND date < ?
+          NOT EXISTS (
+            SELECT 1 FROM ft_state_untracked u WHERE u.contract = b.contract
+          )
+          AND b.account = ?
+          AND b.date >= ?
+          AND b.date <= ?
+          AND b.date < ?
         UNION ALL
-        SELECT DISTINCT ON (contract_account_id, day)
+        (SELECT DISTINCT ON (contract_account_id, day)
           contract_account_id AS token,
           day AS date,
           absolute_amount AS amount
@@ -136,6 +145,12 @@ const foldBalances = async (
           WHERE
             affected_account_id = ?
             AND block_timestamp >= ?
+            AND EXISTS (
+              SELECT 1 FROM ft_state_layouts l
+              WHERE l.contract = ft_state_balances.contract_account_id
+                AND l.status = 'decided'
+                AND l.key_prefix = ft_state_balances.key_prefix
+            )
             AND NOT EXISTS (
               SELECT 1 FROM ft_state_untracked u
               WHERE u.contract = ft_state_balances.contract_account_id
@@ -146,7 +161,7 @@ const foldBalances = async (
           day,
           block_timestamp DESC,
           shard_id DESC,
-          index_in_chunk DESC
+          index_in_chunk DESC)
       ),
       filled AS (
         SELECT
@@ -179,9 +194,9 @@ const foldBalances = async (
       startDay.toString(),
       endDay.toString(),
       source.address,
-      startDay.toString(),
-      endDay.toString(),
-      tailCutoff.toString(),
+      (startDay * 1_000_000n).toString(),
+      (endDay * 1_000_000n).toString(),
+      (tailCutoff * 1_000_000n).toString(),
       source.address,
       (tailCutoff * 1_000_000n).toString(),
       source.protocol,

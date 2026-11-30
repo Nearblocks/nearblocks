@@ -1,7 +1,3 @@
-import { createHash } from 'crypto';
-
-import { base58 } from '@scure/base';
-
 import { Knex } from 'nb-knex';
 import {
   BlockHeader,
@@ -16,7 +12,12 @@ import {
   ContractEventType,
   StateChangeCauseView,
 } from 'nb-types';
-import { decodeUniversalStateInit, retry } from 'nb-utils';
+import {
+  decodeUniversalStateInit,
+  getCodeHash,
+  getGlobalContractIdentifier,
+  retry,
+} from 'nb-utils';
 
 import {
   isContractDeletion,
@@ -253,42 +254,6 @@ const getReceiptChanges = (
   }
 
   return result;
-};
-
-// Global contract identifier from DeterministicStateInit action
-const getGlobalContractIdentifier = (
-  code: { accountId: string } | { hash: string } | string,
-): { accountId: null | string; codeHash: null | string } | null => {
-  if (typeof code === 'string') {
-    try {
-      if (base58.decode(code).length === 32) {
-        return { accountId: null, codeHash: code };
-      }
-    } catch {
-      // not base58, treat as account id
-    }
-
-    return { accountId: code, codeHash: null };
-  }
-
-  if ('hash' in code) {
-    return { accountId: null, codeHash: code.hash };
-  }
-
-  if ('accountId' in code) {
-    return { accountId: code.accountId, codeHash: null };
-  }
-
-  return null;
-};
-
-const getCodeHash = (code: string) => {
-  if (!code) return null;
-
-  const codeBytes = Uint8Array.from(Buffer.from(code, 'base64'));
-  const sha = createHash('sha256').update(codeBytes).digest();
-
-  return base58.encode(Uint8Array.from(sha));
 };
 
 const insertCodeChanges = async (

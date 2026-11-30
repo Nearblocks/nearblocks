@@ -21,8 +21,14 @@ export {
   withRpcFallback,
 } from './rpc-failover.js';
 export type { RpcEndpoint, RpcFailoverOptions } from './rpc-failover.js';
-export { decodeUniversalStateInit, isUniversalAccount } from './universal.js';
+export {
+  decodeUniversalStateInit,
+  getCodeHash,
+  getGlobalContractIdentifier,
+  isUniversalAccount,
+} from './universal.js';
 export type {
+  GlobalContractIdentifier,
   GlobalContractReference,
   UniversalStateInit,
 } from './universal.js';

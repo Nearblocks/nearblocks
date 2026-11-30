@@ -1,0 +1,109 @@
+{
+  "block": {
+    "header": {
+      "hash": "Xrt5Ke6ydvbHaZf6B7oDkjRzJoQQXtwCd5uHs4J21Z1",
+      "height": 99738773,
+      "prev_hash": "AMQufpNpQxKziahLuySj5bJP4661i8YwGqEMPfzY92b1",
+      "timestamp_nanosec": "1693094616715863506"
+    }
+  },
+  "shards": [
+    {
+      "shard_id": 3,
+      "state_changes": [
+        {
+          "cause": {
+            "receipt_hash": "7Qp8pMc8nxSxgLeTwzZuHogLikb8kecrHfCPPMxA8siU",
+            "type": "receipt_processing"
+          },
+          "change": {
+            "account_id": "wrap.near",
+            "amount": "7363744159946492514075826506241",
+            "code_hash": "DL2f5xmZ44cQRP6vBMt94rvseH5d5KKnAGis2WkTAsh1",
+            "locked": "0",
+            "storage_paid_at": 0,
+            "storage_usage": 18868670
+          },
+          "type": "account_update",
+          "_i": 12
+        },
+        {
+          "cause": {
+            "receipt_hash": "7Qp8pMc8nxSxgLeTwzZuHogLikb8kecrHfCPPMxA8siU",
+            "type": "action_receipt_gas_reward"
+          },
+          "change": {
+            "account_id": "wrap.near",
+            "amount": "7363744159978953793155626506241",
+            "code_hash": "DL2f5xmZ44cQRP6vBMt94rvseH5d5KKnAGis2WkTAsh1",
+            "locked": "0",
+            "storage_paid_at": 0,
+            "storage_usage": 18868670
+          },
+          "type": "account_update",
+          "_i": 13
+        },
+        {
+          "cause": {
+            "receipt_hash": "7Qp8pMc8nxSxgLeTwzZuHogLikb8kecrHfCPPMxA8siU",
+            "type": "receipt_processing"
+          },
+          "change": {
+            "account_id": "wrap.near",
+            "key_base64": "U1RBVEU=",
+            "value_base64": "AQAAAGGbDhx3fVOU6mVAg+5cAAAAfQAAAAAAAAA="
+          },
+          "type": "data_update",
+          "_i": 28
+        },
+        {
+          "cause": {
+            "receipt_hash": "7Qp8pMc8nxSxgLeTwzZuHogLikb8kecrHfCPPMxA8siU",
+            "type": "receipt_processing"
+          },
+          "change": {
+            "account_id": "wrap.near",
+            "key_base64": "YQwAAABhaW1hbjMyLm5lYXI=",
+            "value_base64": "AAAAAAAAAAAAAAAAAAAAAA=="
+          },
+          "type": "data_update",
+          "_i": 29
+        }
+      ],
+      "receipt_execution_outcomes": [
+        {
+          "execution_outcome": {
+            "outcome": {
+              "status": {
+                "SuccessReceiptId": "G2MtGWKEUJbg38JjJxKcTJ7PvksGHwcDe6rWgsHTYM4m"
+              },
+              "logs": [
+                "Withdraw 10000000000000000000000000 NEAR from aiman32.near"
+              ],
+              "executor_id": "wrap.near"
+            }
+          },
+          "receipt": {
+            "predecessor_id": "aiman32.near",
+            "receipt": {
+              "Action": {
+                "actions": [
+                  {
+                    "FunctionCall": {
+                      "method_name": "near_withdraw",
+                      "args": "eyJhbW91bnQiOiIxMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCJ9",
+                      "gas": 150000000000000,
+                      "deposit": "1"
+                    }
+                  }
+                ]
+              }
+            },
+            "receipt_id": "7Qp8pMc8nxSxgLeTwzZuHogLikb8kecrHfCPPMxA8siU",
+            "receiver_id": "wrap.near"
+          }
+        }
+      ]
+    }
+  ]
+}

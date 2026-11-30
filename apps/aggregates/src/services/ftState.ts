@@ -9,6 +9,7 @@ const OFFSET = 3_000_000_000n; // 3s in ns
 const TABLE = 'ft_state_holders';
 const SOURCE = 'ft_state_balances';
 const INDEXER_KEY = 'ft_state';
+const HOLDERS_LOCK = 4_120_001;
 
 export const syncFTStateHolders = async () => {
   while (true) {
@@ -56,6 +57,7 @@ const holders = async () => {
     logger.info(`${TABLE}: blocks: ${start} - ${end}`);
 
     await knex.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(?)', [HOLDERS_LOCK]);
       await trx.raw(
         `
           INSERT INTO
@@ -67,12 +69,12 @@ const holders = async () => {
             block_height
           FROM
             ${SOURCE} s
+            JOIN ft_state_layouts l
+              ON l.contract = s.contract_account_id
+              AND l.status = 'decided'
+              AND l.key_prefix = s.key_prefix
           WHERE
-            block_timestamp BETWEEN ? AND ?
-            AND NOT EXISTS (
-              SELECT 1 FROM ft_state_untracked u
-              WHERE u.contract = s.contract_account_id
-            )
+            s.block_timestamp BETWEEN ? AND ?
           ORDER BY
             contract_account_id,
             affected_account_id,

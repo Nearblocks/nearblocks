@@ -3,29 +3,30 @@ import { logger } from 'nb-logger';
 import config from '#config';
 import { db } from '#libs/knex';
 import { server } from '#libs/prom';
-import { rpc } from '#libs/rpc';
+import { createAuditRpc, createGlobalFetcher } from '#libs/rpc';
 import sentry from '#libs/sentry';
-import { checkAuditorReady, syncAudit } from '#services/audit';
-import { loadUntracked } from '#services/detect';
+import { syncAudit } from '#services/audit';
+import { loadCodeState } from '#services/code';
 import { syncData } from '#services/stream';
 
 (async () => {
   try {
     logger.info({ network: config.network }, 'initializing indexer...');
-    await loadUntracked(db);
 
-    if (rpc) {
-      await checkAuditorReady(rpc);
+    const state = await loadCodeState(db);
 
-      syncAudit(db, rpc).catch((error) => {
-        logger.error(error, 'ft state audit: auditor crashed');
-        sentry.captureException(error);
-      });
-    } else {
-      logger.warn('RPC_URL not set, ft state audit disabled');
-    }
+    logger.info(`loaded ${state.contracts.size} classified contracts`);
 
-    await syncData();
+    const auditRpc = createAuditRpc(config.rpcUrl);
+
+    await auditRpc.probe();
+
+    syncAudit(db, auditRpc).catch((error) => {
+      logger.error(error, 'ft state audit: auditor crashed');
+      sentry.captureException(error);
+    });
+
+    await syncData(state, createGlobalFetcher(config.rpcUrl));
   } catch (error) {
     logger.error('aborting...');
     logger.error(error);

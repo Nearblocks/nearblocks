@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { base58 } from '@scure/base';
 
 export type GlobalContractReference = { account_id: string } | { hash: string };
@@ -97,4 +99,45 @@ export const decodeUniversalStateInit = (
   } catch {
     return null;
   }
+};
+
+export type GlobalContractIdentifier = {
+  accountId: null | string;
+  codeHash: null | string;
+};
+
+export const getGlobalContractIdentifier = (
+  code: { accountId: string } | { hash: string } | string,
+): GlobalContractIdentifier | null => {
+  if (typeof code === 'string') {
+    try {
+      if (base58.decode(code).length === 32) {
+        return { accountId: null, codeHash: code };
+      }
+    } catch {
+      return { accountId: code, codeHash: null };
+    }
+
+    return { accountId: code, codeHash: null };
+  }
+
+  if ('hash' in code) {
+    return { accountId: null, codeHash: code.hash };
+  }
+
+  if ('accountId' in code) {
+    return { accountId: code.accountId, codeHash: null };
+  }
+
+  return null;
+};
+
+export const getCodeHash = (codeBase64: string): null | string => {
+  if (!codeBase64) return null;
+
+  const sha = createHash('sha256')
+    .update(Uint8Array.from(Buffer.from(codeBase64, 'base64')))
+    .digest();
+
+  return base58.encode(Uint8Array.from(sha));
 };

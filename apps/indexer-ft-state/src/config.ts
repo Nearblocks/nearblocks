@@ -5,6 +5,8 @@ import { Network } from 'nb-types';
 import { Config } from '#types/types';
 
 const env = cleanEnv(process.env, {
+  AUDIT_MAX_LAG_SECONDS: num({ default: 120 }),
+  AUDIT_SAMPLES: num({ default: 6 }),
   DATABASE_CA: str({ default: '' }),
   DATABASE_CERT: str({ default: '' }),
   DATABASE_KEY: str({ default: '' }),
@@ -18,24 +20,22 @@ const env = cleanEnv(process.env, {
   RAW_BATCH_SIZE: num({ default: 500_000 }),
   RAW_BUFFER_MULTIPLIER: num({ default: 1 }),
   RAW_CONCURRENCY: num({ default: 5 }),
-  RPC_URL: url({ default: undefined }),
+  RPC_URL: url(),
   SENTRY_DSN: str({ default: '' }),
-  VERIFY_COOLDOWN_DAYS: num({ default: 30 }),
-  VERIFY_DRAW_ATTEMPTS: num({ default: 6 }),
-  VERIFY_INTERVAL_MS: num({ default: 60_000 }),
+  VERIFY_COOLDOWN_DAYS: num({ default: 7 }),
+  VERIFY_INTERVAL_MS: num({ default: 1_000 }),
   VERIFY_MAX_ATTEMPTS: num({ default: 5 }),
-  VERIFY_MIN_LAG_BLOCKS: num({ default: 100 }),
-  VERIFY_SAMPLES: num({ default: 3 }),
-  VERIFY_SEED_BATCH: num({ default: 5_000 }),
+  VERIFY_RECHECK_HOURS: num({ default: 1 }),
 });
 
 const INDEXER_KEY = 'ft_state';
-const VERIFY_KEY = 'ft_state_verify';
 
 const startBlockHeight =
-  env.NETWORK === Network.MAINNET ? 30_119_194 : 42_377_765;
+  env.NETWORK === Network.MAINNET ? 9_820_210 : 42_376_888;
 
 const config: Config = {
+  auditMaxLagSeconds: env.AUDIT_MAX_LAG_SECONDS,
+  auditSamples: env.AUDIT_SAMPLES,
   dbCa: env.DATABASE_CA,
   dbCert: env.DATABASE_CERT,
   dbKey: env.DATABASE_KEY,
@@ -58,13 +58,9 @@ const config: Config = {
   sentryDsn: env.SENTRY_DSN,
   startBlockHeight,
   verifyCooldownDays: env.VERIFY_COOLDOWN_DAYS,
-  verifyDrawAttempts: env.VERIFY_DRAW_ATTEMPTS,
   verifyIntervalMs: env.VERIFY_INTERVAL_MS,
-  verifyKey: VERIFY_KEY,
   verifyMaxAttempts: env.VERIFY_MAX_ATTEMPTS,
-  verifyMinLagBlocks: env.VERIFY_MIN_LAG_BLOCKS,
-  verifySamples: env.VERIFY_SAMPLES,
-  verifySeedBatch: env.VERIFY_SEED_BATCH,
+  verifyRecheckHours: env.VERIFY_RECHECK_HOURS,
 };
 
 export default config;

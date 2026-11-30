@@ -11,7 +11,8 @@
   },
   "scripts": {
     "clean": "rimraf dist",
-    "build": "pnpm clean && tsc",
+    "build": "pnpm clean && tsc -p tsconfig.build.json",
+    "test:local": "vitest run",
     "lint": "tsc --noEmit && oxlint -c ../../.oxlintrc.json --fix .",
     "lint:check": "tsc --noEmit && oxlint -c ../../.oxlintrc.json ."
   },
@@ -22,18 +23,19 @@
     "prom-client": "catalog:"
   },
   "devDependencies": {
+    "@testcontainers/postgresql": "~12.1.0",
     "@types/node": "catalog:",
     "knex": "catalog:",
     "knex-migrate-sql-file": "catalog:",
     "nb-knex": "workspace:*",
     "nb-logger": "workspace:*",
-    "nb-near": "workspace:*",
     "nb-neardata": "workspace:*",
     "nb-neardata-raw": "workspace:*",
     "nb-tsconfig": "workspace:*",
     "nb-types": "workspace:*",
     "nb-utils": "workspace:*",
     "rimraf": "~6.0",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

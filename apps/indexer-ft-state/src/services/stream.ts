@@ -3,20 +3,36 @@ import { fetchFinal, Message, streamBlock } from 'nb-neardata';
 import { streamBlock as streamRawBlock } from 'nb-neardata-raw';
 
 import config from '#config';
+import { assertCursorVersion, checkContinuity, Cursor } from '#libs/continuity';
 import { db } from '#libs/knex';
-import metrics from '#libs/prom';
+import metrics, { capture } from '#libs/prom';
 import sentry from '#libs/sentry';
+import { resolveGlobals } from '#services/code';
 import { extractMessage } from '#services/extract';
-import { storeFTState } from '#services/state';
-import { FTMessage } from '#types/types';
+import { persist } from '#services/persist';
+import { buildBlock } from '#services/state';
+import { CodeState, FTMessage, GlobalFetcher } from '#types/types';
 
 const indexerKey = config.indexerKey;
 
-export const syncData = async () => {
-  const settings = await db('settings').where({ key: indexerKey }).first();
-  const latestBlock = settings?.value?.sync;
+const cursor: Cursor = { hash: null, height: null };
 
-  let block = latestBlock ? +latestBlock : config.startBlockHeight;
+export const syncData = async (state: CodeState, fetcher: GlobalFetcher) => {
+  const settings = await db('settings').where({ key: indexerKey }).first();
+  const stored = settings?.value as
+    | { hash?: string; sync?: number | string }
+    | undefined;
+
+  assertCursorVersion(stored);
+
+  const latestBlock = stored?.sync;
+
+  let block = latestBlock ? +latestBlock + 1 : config.startBlockHeight;
+
+  if (latestBlock) {
+    cursor.height = +latestBlock;
+    cursor.hash = stored?.hash ?? null;
+  }
 
   for (;;) {
     const head = (await fetchFinal(config.network, config.neardataUrl)).block
@@ -47,7 +63,7 @@ export const syncData = async () => {
 
       if (height < block) continue;
 
-      await onMessage(message, 'raw');
+      await onMessage(message, state, fetcher, 'raw');
       block = height + 1;
 
       if (height >= windowEnd) break;
@@ -66,34 +82,36 @@ export const syncData = async () => {
   });
 
   for await (const message of stream) {
-    await onMessage(extractMessage(message), 'live');
+    await onMessage(extractMessage(message), state, fetcher, 'live');
   }
 };
 
-export const onMessage = async (message: FTMessage, source: 'live' | 'raw') => {
+export const onMessage = async (
+  message: FTMessage,
+  state: CodeState,
+  fetcher: GlobalFetcher,
+  source: 'live' | 'raw',
+) => {
   try {
     const start = performance.now();
-    const blockHeight = message.block.header.height;
+    const header = message.block.header;
 
-    logger.info(`syncing block: ${blockHeight} (${source})`);
+    logger.info(`syncing block: ${header.height} (${source})`);
 
-    await storeFTState(db, message);
+    checkContinuity(header, cursor);
 
-    await db('settings')
-      .insert({
-        key: indexerKey,
-        value: {
-          sync: blockHeight,
-          timestamp: message.block.header.timestampNanosec,
-        },
-      })
-      .onConflict('key')
-      .merge();
+    const resolved = await resolveGlobals(state, message, fetcher);
+    const result = buildBlock(message, state, resolved);
 
-    metrics.sync.blockHeight.set(blockHeight);
-    metrics.sync.lastBlockTimestamp.set(
-      Number(message.block.header.timestampNanosec) / 1e9,
-    );
+    await persist(db, message, result);
+
+    cursor.hash = header.hash;
+    cursor.height = header.height;
+
+    capture.candidateRowsTotal.inc(result.rows.length);
+    capture.classifiedContracts.set(state.contracts.size);
+    metrics.sync.blockHeight.set(header.height);
+    metrics.sync.lastBlockTimestamp.set(Number(header.timestampNanosec) / 1e9);
     metrics.perf.blocksProcessedTotal.inc();
     metrics.perf.blockProcessingSeconds.observe(
       (performance.now() - start) / 1000,
