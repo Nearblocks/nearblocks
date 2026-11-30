@@ -1,61 +1,136 @@
 import {
   ExecutionOutcomeWithReceipt,
   Message,
-  Receipt,
+  StateChange as RawStateChange,
   Shard,
 } from 'nb-neardata';
+import {
+  decodeUniversalStateInit,
+  getGlobalContractIdentifier,
+} from 'nb-utils';
 
 import {
   isActionReceipt,
+  isContractCodeDeletion,
   isContractCodeUpdate,
   isDataDeletion,
   isDataUpdate,
-  isFunctionCallAction,
+  isDeployGlobalContractByAccountIdAction,
+  isDeterministicStateInitAction,
+  isExecutionSuccess,
+  isUniversalStateInitAction,
+  isUseGlobalContractAction,
+  isUseGlobalContractByAccountIdAction,
 } from '#libs/guards';
-import { FT_METHODS } from '#services/detect';
-import { FTMessage, FTOutcome, FTShard, StateChange } from '#types/types';
+import {
+  CodeAction,
+  FTMessage,
+  FTOutcome,
+  FTShard,
+  StateChange,
+} from '#types/types';
 
-const extractReceipt = (receipt: null | Receipt): null | Receipt => {
-  if (!receipt || !isActionReceipt(receipt.receipt)) return null;
+const globalUse = (
+  identifier: { accountId: null | string; codeHash: null | string } | null,
+): CodeAction[] => {
+  if (!identifier) return [];
 
-  const action = receipt.receipt.Action;
-  const actions = action.actions.filter(
-    (item) =>
-      isFunctionCallAction(item) &&
-      FT_METHODS.includes(item.FunctionCall.methodName),
-  );
+  if (identifier.codeHash) {
+    return [{ hash: identifier.codeHash, type: 'use_global' }];
+  }
 
-  if (!actions.length) return null;
+  if (identifier.accountId) {
+    return [{ accountId: identifier.accountId, type: 'use_global_account' }];
+  }
 
-  return { ...receipt, receipt: { Action: { ...action, actions } } };
+  return [];
+};
+
+const extractActions = (outcome: ExecutionOutcomeWithReceipt): CodeAction[] => {
+  const receipt = outcome.receipt;
+
+  if (!receipt || !isActionReceipt(receipt.receipt)) return [];
+  if (!isExecutionSuccess(outcome.executionOutcome.outcome.status)) return [];
+
+  const actions: CodeAction[] = [];
+
+  for (const action of receipt.receipt.Action.actions) {
+    if (isDeployGlobalContractByAccountIdAction(action)) {
+      actions.push({ type: 'deploy_global_account' });
+    } else if (isUseGlobalContractAction(action)) {
+      actions.push({
+        hash: action.UseGlobalContract.codeHash,
+        type: 'use_global',
+      });
+    } else if (isUseGlobalContractByAccountIdAction(action)) {
+      actions.push({
+        accountId: action.UseGlobalContractByAccountId.accountId,
+        type: 'use_global_account',
+      });
+    } else if (isDeterministicStateInitAction(action)) {
+      actions.push(
+        ...globalUse(
+          getGlobalContractIdentifier(action.DeterministicStateInit.code),
+        ),
+      );
+    } else if (isUniversalStateInitAction(action)) {
+      const stateInit = decodeUniversalStateInit(
+        action.UniversalStateInit.stateInit,
+      );
+
+      if (!stateInit) {
+        throw new Error(
+          `Malformed UniversalStateInit in successful receipt ${receipt.receiptId}`,
+        );
+      }
+
+      if (!stateInit.code) continue;
+
+      actions.push(
+        ...globalUse(
+          getGlobalContractIdentifier(
+            'account_id' in stateInit.code
+              ? { accountId: stateInit.code.account_id }
+              : { hash: stateInit.code.hash },
+          ),
+        ),
+      );
+    }
+  }
+
+  return actions;
 };
 
 const extractOutcome = (
   outcome: ExecutionOutcomeWithReceipt,
 ): FTOutcome | null => {
-  const { executorId, logs, status } = outcome.executionOutcome.outcome;
-  const receipt = extractReceipt(outcome.receipt);
+  const actions = extractActions(outcome);
 
-  if (!logs.length && !receipt) return null;
+  if (!actions.length || !outcome.receipt) return null;
 
-  return {
-    executionOutcome: { outcome: { executorId, logs, status } },
-    receipt,
-  };
+  return { actions, receiverId: outcome.receipt.receiverId };
 };
 
 const extractStateChanges = (
-  changes: StateChange<unknown>[],
+  changes: RawStateChange[],
 ): StateChange<unknown>[] => {
   const kept: StateChange<unknown>[] = [];
 
-  for (const change of changes) {
-    if (isDataUpdate(change) || isDataDeletion(change)) {
-      kept.push(change);
-    } else if (isContractCodeUpdate(change)) {
-      kept.push({ ...change, change: { accountId: change.change.accountId } });
+  changes.forEach((change, index) => {
+    if (
+      isDataUpdate(change) ||
+      isDataDeletion(change) ||
+      isContractCodeUpdate(change) ||
+      isContractCodeDeletion(change)
+    ) {
+      kept.push({
+        cause: change.cause,
+        change: change.change,
+        index,
+        type: change.type,
+      } as StateChange<unknown>);
     }
-  }
+  });
 
   return kept;
 };
@@ -65,15 +140,15 @@ const extractShard = (shard: Shard): FTShard => ({
     (outcome) => extractOutcome(outcome) ?? [],
   ),
   shardId: shard.shardId,
-  stateChanges: extractStateChanges(
-    shard.stateChanges as StateChange<unknown>[],
-  ),
+  stateChanges: extractStateChanges(shard.stateChanges),
 });
 
 export const extractMessage = (message: Message): FTMessage => ({
   block: {
     header: {
+      hash: message.block.header.hash,
       height: message.block.header.height,
+      prevHash: message.block.header.prevHash,
       timestampNanosec: message.block.header.timestampNanosec,
     },
   },

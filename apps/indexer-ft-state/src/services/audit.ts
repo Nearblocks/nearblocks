@@ -1,245 +1,497 @@
 import { Knex } from 'nb-knex';
 import { logger } from 'nb-logger';
-import { checkArchival, fetchBalance, REJECT_MARKERS, RPC } from 'nb-near';
-import { Network } from 'nb-types';
 import { sleep } from 'nb-utils';
 
 import config from '#config';
 import { audit } from '#libs/prom';
+import { RpcError } from '#libs/rpc';
 import sentry from '#libs/sentry';
-import { markUntracked } from '#services/detect';
-import {
-  claimNext,
-  drawSamples,
-  recordVerdict,
-  syncRoster,
-} from '#services/roster';
-import { Sample, VerificationRow, VerifyStatus } from '#types/types';
+import { claimNext, recordVerdict } from '#services/roster';
+import { AuditRpc, Raw, VerificationRow } from '#types/types';
 
-const ARCHIVAL_PROBE_DEPTH = 500_000;
-const ARCHIVAL_PROBE_ACCOUNT =
-  config.network === Network.MAINNET
-    ? 'ft-state-audit-probe.near'
-    : 'ft-state-audit-probe.testnet';
+const NS = 1_000_000_000n;
+const HOLDERS_MAX_LAG_NS = 60n * NS;
+const DEFER_MS = 10 * 60 * 1000;
+const PARALLEL = 3;
+const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789._-';
+const REPORT_EVERY_MS = 60_000;
+const MAX_REPORTED_FAILURES = 10;
 
-type SampleOutcome = 'inconclusive' | 'match' | 'mismatch' | 'rejected';
-
-const headHeight = async (rpc: RPC): Promise<number> => {
-  const res = await rpc.query({ finality: 'final' }, 'block');
-  const height = (res.data as { result?: { header?: { height?: number } } })
-    ?.result?.header?.height;
-
-  if (!height)
-    throw new Error('could not fetch head block height from RPC_URL');
-
-  return height;
+type Sample = {
+  account: string;
+  expected: bigint;
+  source: 'event' | 'holder';
 };
 
-const probeSample = async (
-  rpc: RPC,
-  contract: string,
-  sample: Sample,
-): Promise<SampleOutcome> => {
-  const { balance, errorName } = await fetchBalance(
-    rpc,
-    contract,
-    sample.account,
-    sample.blockHeight,
+type Failure = {
+  account: null | string;
+  actual: bigint;
+  expected: bigint;
+  source: 'event' | 'holder' | 'supply';
+};
+
+type Snapshot = { count: number; maxHeight: null | number; sum: bigint };
+
+type Window = { block: number; until: string };
+
+type Done = {
+  checked: number;
+  failures: Failure[];
+  kind: 'done';
+  supply: bigint;
+};
+
+type Outcome = { kind: 'retry' } | { kind: 'skipped' } | Done;
+
+const deferred = new Map<string, number>();
+
+const cursorValue = async (db: Knex, key: string) => {
+  const row = await db('settings').where('key', key).first();
+
+  return (row?.value ?? {}) as { sync?: number | string; timestamp?: string };
+};
+
+export const auditWindow = async (db: Knex): Promise<null | Window> => {
+  const [indexer, holders] = await Promise.all([
+    cursorValue(db, config.indexerKey),
+    cursorValue(db, 'ft_state_holders'),
+  ]);
+
+  if (!indexer.timestamp || !holders.sync) return null;
+
+  const now = BigInt(Date.now()) * 1_000_000n;
+  const indexed = BigInt(indexer.timestamp);
+  const aggregated = BigInt(holders.sync);
+
+  if (now - indexed > BigInt(config.auditMaxLagSeconds) * NS) return null;
+  if (indexed - aggregated > HOLDERS_MAX_LAG_NS) return null;
+
+  const { rows } = await db.raw<Raw<{ block_height: string }>>(
+    `
+      SELECT block_height::TEXT AS block_height
+      FROM ft_state_balances
+      WHERE block_timestamp <= ?
+      ORDER BY block_timestamp DESC
+      LIMIT 1
+    `,
+    [aggregated.toString()],
   );
 
-  audit.rpcCallsTotal.inc();
+  if (!rows.length) return null;
 
-  if (balance !== null) return balance === sample.amount ? 'match' : 'mismatch';
-  if (REJECT_MARKERS.some((marker) => errorName.includes(marker)))
-    return 'rejected';
-
-  return 'inconclusive';
+  return { block: Number(rows[0].block_height), until: aggregated.toString() };
 };
 
-const probeAll = async (
-  rpc: RPC,
-  contract: string,
-  samples: Sample[],
-): Promise<SampleOutcome[]> => {
-  const outcomes: SampleOutcome[] = [];
+const snapshot = async (db: Knex, contract: string): Promise<Snapshot> => {
+  const { rows } = await db.raw<
+    Raw<{ count: string; max_height: null | string; sum: string }>
+  >(
+    `
+      SELECT
+        COALESCE(SUM(amount), 0)::TEXT AS sum,
+        MAX(block_height)::TEXT AS max_height,
+        COUNT(*)::TEXT AS count
+      FROM ft_state_holders
+      WHERE contract = ?
+    `,
+    [contract],
+  );
 
-  for (const sample of samples) {
-    outcomes.push(await probeSample(rpc, contract, sample));
+  return {
+    count: Number(rows[0].count),
+    maxHeight: rows[0].max_height === null ? null : Number(rows[0].max_height),
+    sum: BigInt(rows[0].sum),
+  };
+};
+
+const randomKey = (length = 3): string => {
+  let key = '';
+
+  for (let i = 0; i < length; i++) {
+    key += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
   }
 
-  return outcomes;
+  return key;
 };
 
-const verdictFor = (
-  outcomes: SampleOutcome[],
-): 'ambiguous' | 'inconclusive' | 'match' | 'mismatch' | 'rejected' => {
-  const mismatches = outcomes.filter((o) => o === 'mismatch').length;
-  const rejects = outcomes.filter((o) => o === 'rejected').length;
-  const matches = outcomes.filter((o) => o === 'match').length;
-
-  if (rejects === outcomes.length) return 'rejected';
-  if (mismatches >= 2) return 'mismatch';
-  if (mismatches === 1) return 'ambiguous';
-  if (matches === outcomes.length) return 'match';
-
-  return 'inconclusive';
-};
-
-const tally = (outcomes: SampleOutcome[]) => ({
-  matched: outcomes.filter((o) => o === 'match').length,
-  mismatched: outcomes.filter((o) => o === 'mismatch').length,
-});
-
-const finish = async (
+const holderAmounts = async (
   db: Knex,
-  job: VerificationRow,
-  samples: Sample[],
-  outcomes: SampleOutcome[],
-  status: VerifyStatus,
-  untrackReason?: 'not_ft' | 'rpc_mismatch',
-): Promise<void> => {
-  const { matched, mismatched } = tally(outcomes);
-  const blockHeight = samples.reduce(
-    (max, sample) => Math.max(max, sample.blockHeight),
-    job.block_height,
+  contract: string,
+  accounts: string[],
+): Promise<Map<string, bigint>> => {
+  if (!accounts.length) return new Map();
+
+  const rows = await db('ft_state_holders')
+    .where('contract', contract)
+    .whereIn('account', accounts)
+    .select('account', 'amount');
+
+  return new Map(rows.map((row) => [row.account, BigInt(row.amount)]));
+};
+
+export const drawSamples = async (
+  db: Knex,
+  contract: string,
+  until: string,
+  total: number,
+): Promise<Sample[]> => {
+  const found = new Map<string, Sample>();
+
+  const { rows: events } = await db.raw<Raw<{ account: string }>>(
+    `
+      SELECT account
+      FROM (
+        SELECT affected_account_id AS account
+        FROM ft_events
+        WHERE contract_account_id = ? AND block_timestamp <= ?
+        ORDER BY block_timestamp DESC
+        LIMIT 100
+      ) recent
+      GROUP BY account
+      ORDER BY RANDOM()
+      LIMIT ?
+    `,
+    [contract, until, Math.ceil(total / 2)],
   );
 
-  if (untrackReason) {
-    await markUntracked(db, job.contract, blockHeight, untrackReason);
-  }
-
-  await recordVerdict(db, job.contract, {
-    attempts: 0,
-    blockHeight,
-    matched,
-    mismatched,
-    samples: samples.length,
-    status,
-  });
-
-  audit.auditsTotal.inc({ status });
-
-  logger.info(
-    `ft state audit: ${job.contract}: ${status}` +
-      (untrackReason ? ` (${untrackReason})` : ''),
-  );
-};
-
-const inconclusive = async (
-  db: Knex,
-  job: VerificationRow,
-  samples: Sample[],
-  outcomes: SampleOutcome[],
-): Promise<void> => {
-  const { matched, mismatched } = tally(outcomes);
-
-  await recordVerdict(db, job.contract, {
-    attempts: job.attempts + 1,
-    blockHeight: job.block_height,
-    matched,
-    mismatched,
-    samples: samples.length,
-    status: 'inconclusive',
-  });
-
-  audit.auditsTotal.inc({ status: 'inconclusive' });
-};
-
-const tick = async (db: Knex, rpc: RPC): Promise<void> => {
-  const job = await claimNext(db);
-  if (!job) return;
-
-  const settings = await db('settings').where('key', config.indexerKey).first();
-  const syncHeight = Number(settings?.value?.sync ?? 0);
-
-  if (!syncHeight) return;
-
-  const maxHeight = syncHeight - config.verifyMinLagBlocks;
-
-  const round1 = await drawSamples(
+  const amounts = await holderAmounts(
     db,
-    job.contract,
-    maxHeight,
-    config.verifySamples,
-    new Set(),
+    contract,
+    events.map((row) => row.account),
   );
 
-  if (round1.length < 2) {
-    await recordVerdict(db, job.contract, {
-      attempts: job.attempts,
-      blockHeight: job.block_height,
-      matched: 0,
-      mismatched: 0,
-      samples: round1.length,
-      status: 'skipped',
+  for (const { account } of events) {
+    found.set(account, {
+      account,
+      expected: amounts.get(account) ?? 0n,
+      source: 'event',
     });
-    audit.auditsTotal.inc({ status: 'skipped' });
+  }
+
+  const add = (rows: { account: string; amount: string }[]) => {
+    for (const row of rows) {
+      if (found.size >= total) return;
+      if (found.has(row.account)) continue;
+
+      found.set(row.account, {
+        account: row.account,
+        expected: BigInt(row.amount),
+        source: 'holder',
+      });
+    }
+  };
+
+  add(
+    await db('ft_state_holders')
+      .where('contract', contract)
+      .orderBy([{ column: 'amount', order: 'desc' }, 'account'])
+      .limit(1)
+      .select('account', 'amount'),
+  );
+
+  add(
+    await db('ft_state_holders')
+      .where('contract', contract)
+      .andWhere('amount', '0')
+      .limit(1)
+      .select('account', 'amount'),
+  );
+
+  for (let attempt = 0; attempt < 6 && found.size < total; attempt++) {
+    add(
+      await db('ft_state_holders')
+        .where('contract', contract)
+        .andWhere('account', '>=', randomKey())
+        .orderBy('account')
+        .limit(2)
+        .select('account', 'amount'),
+    );
+  }
+
+  return [...found.values()];
+};
+
+const inBatches = async <T, R>(
+  items: T[],
+  size: number,
+  run: (item: T) => Promise<R>,
+): Promise<R[]> => {
+  const results: R[] = [];
+
+  for (let i = 0; i < items.length; i += size) {
+    results.push(...(await Promise.all(items.slice(i, i + size).map(run))));
+  }
+
+  return results;
+};
+
+const compare = async (
+  rpc: AuditRpc,
+  contract: string,
+  block: number,
+  held: bigint,
+  samples: Sample[],
+): Promise<Outcome> => {
+  let supply: bigint;
+
+  try {
+    supply = await rpc.totalSupply(contract, block);
+  } catch (error) {
+    if (error instanceof RpcError && error.kind === 'unsupported') {
+      return { kind: 'skipped' };
+    }
+
+    if (error instanceof RpcError && error.kind === 'block') {
+      return { kind: 'retry' };
+    }
+
+    throw error;
+  }
+
+  const results = await inBatches(samples, PARALLEL, async (sample) => {
+    try {
+      return { actual: await rpc.balanceOf(contract, sample.account, block) };
+    } catch (error) {
+      if (error instanceof RpcError && error.kind === 'unsupported') {
+        return { dropped: true as const };
+      }
+
+      if (error instanceof RpcError && error.kind === 'block') {
+        return { retry: true as const };
+      }
+
+      throw error;
+    }
+  });
+
+  if (results.some((result) => 'retry' in result)) return { kind: 'retry' };
+
+  const failures: Failure[] = [];
+  let checked = 1;
+
+  if (supply !== held) {
+    failures.push({
+      account: null,
+      actual: supply,
+      expected: held,
+      source: 'supply',
+    });
+  }
+
+  results.forEach((result, index) => {
+    const actual = 'actual' in result ? result.actual : undefined;
+
+    if (actual === undefined) return;
+
+    checked += 1;
+
+    const { account, expected, source } = samples[index];
+
+    if (actual !== expected) {
+      failures.push({ account, actual, expected, source });
+    }
+  });
+
+  if (samples.length && checked === 1) return { kind: 'skipped' };
+
+  return { checked, failures, kind: 'done', supply };
+};
+
+const report = async (
+  db: Knex,
+  job: VerificationRow,
+  block: number,
+  snap: Snapshot,
+  outcome: Done,
+) => {
+  const layout = await db('ft_state_layouts')
+    .where('contract', job.contract)
+    .first('key_prefix');
+
+  sentry.captureMessage(`ft state audit: mismatch for ${job.contract}`, {
+    extra: {
+      block,
+      contract: job.contract,
+      failures: outcome.failures.slice(0, MAX_REPORTED_FAILURES).map((f) => ({
+        account: f.account,
+        rpc: f.actual.toString(),
+        source: f.source,
+        state: f.expected.toString(),
+      })),
+      holders: snap.count,
+      layoutPrefix: layout?.key_prefix
+        ? Buffer.from(layout.key_prefix).toString('hex')
+        : null,
+      rpcSupply: outcome.supply.toString(),
+      stateSupply: snap.sum.toString(),
+    },
+    fingerprint: ['ft-state-audit-mismatch', job.contract],
+    level: 'warning',
+  });
+};
+
+const skip = async (db: Knex, job: VerificationRow) => {
+  await recordVerdict(db, job.contract, {
+    attempts: job.attempts,
+    blockHeight: job.block_height,
+    matched: 0,
+    mismatched: 0,
+    samples: 0,
+    status: 'skipped',
+  });
+  audit.auditsTotal.inc({ status: 'skipped' });
+};
+
+const judge = async (
+  db: Knex,
+  job: VerificationRow,
+  block: number,
+  snap: Snapshot,
+  outcome: Done,
+) => {
+  const failed = outcome.failures.length;
+  const base = {
+    blockHeight: block,
+    matched: outcome.checked - failed,
+    mismatched: failed,
+    samples: outcome.checked,
+  };
+
+  if (!failed) {
+    if (job.status === 'mismatch') {
+      logger.info(`${job.contract}: audit matches again at block ${block}`);
+    }
+
+    await recordVerdict(db, job.contract, {
+      ...base,
+      attempts: 0,
+      status: 'verified',
+    });
+    audit.auditsTotal.inc({ status: 'verified' });
+
     return;
   }
 
-  const outcomes1 = await probeAll(rpc, job.contract, round1);
-  const verdict1 = verdictFor(outcomes1);
+  const confirmed = job.status === 'inconclusive' || job.status === 'mismatch';
 
-  if (verdict1 === 'match')
-    return finish(db, job, round1, outcomes1, 'verified');
-  if (verdict1 === 'mismatch') {
-    return finish(db, job, round1, outcomes1, 'mismatch', 'rpc_mismatch');
-  }
-  if (verdict1 === 'rejected') {
-    return finish(db, job, round1, outcomes1, 'absent', 'not_ft');
-  }
-  if (verdict1 === 'inconclusive') {
-    return inconclusive(db, job, round1, outcomes1);
+  await recordVerdict(db, job.contract, {
+    ...base,
+    attempts: job.attempts + 1,
+    status: confirmed ? 'mismatch' : 'inconclusive',
+  });
+  audit.auditsTotal.inc({ status: confirmed ? 'mismatch' : 'inconclusive' });
+
+  if (confirmed) await report(db, job, block, snap, outcome);
+};
+
+const deferContract = (contract: string) => {
+  deferred.set(contract, Date.now() + DEFER_MS);
+};
+
+const excluded = (): string[] => {
+  const now = Date.now();
+
+  for (const [contract, until] of deferred) {
+    if (until <= now) deferred.delete(contract);
   }
 
-  const exclude = new Set(round1.map((sample) => sample.account));
-  const round2 = await drawSamples(
+  return [...deferred.keys()];
+};
+
+export const tick = async (db: Knex, rpc: AuditRpc): Promise<boolean> => {
+  const window = await auditWindow(db);
+
+  if (!window) return false;
+
+  const job = await claimNext(db, excluded());
+
+  if (!job) return false;
+
+  const snap = await snapshot(db, job.contract);
+
+  if (!snap.count || (snap.maxHeight ?? 0) > window.block) {
+    deferContract(job.contract);
+
+    return true;
+  }
+
+  const samples = await drawSamples(
     db,
     job.contract,
-    maxHeight,
-    config.verifySamples,
-    exclude,
+    window.until,
+    config.auditSamples,
+  );
+  const outcome = await compare(
+    rpc,
+    job.contract,
+    window.block,
+    snap.sum,
+    samples,
   );
 
-  if (round2.length < 2) return inconclusive(db, job, round1, outcomes1);
+  if (outcome.kind === 'retry') {
+    deferContract(job.contract);
 
-  const outcomes2 = await probeAll(rpc, job.contract, round2);
-  const samples = round1.concat(round2);
-  const outcomes = outcomes1.concat(outcomes2);
-
-  if (outcomes2.includes('mismatch')) {
-    return finish(db, job, samples, outcomes, 'mismatch', 'rpc_mismatch');
+    return true;
   }
 
-  return finish(db, job, samples, outcomes, 'verified');
+  if (outcome.kind === 'skipped') {
+    await skip(db, job);
+
+    return true;
+  }
+
+  await judge(db, job, window.block, snap, outcome);
+
+  return true;
 };
 
-export const checkAuditorReady = async (rpc: RPC): Promise<void> => {
-  const head = await headHeight(rpc);
+const summarize = async (db: Knex) => {
+  const [statuses, reasons] = await Promise.all([
+    db('ft_state_verifications')
+      .select('status')
+      .count<{ count: string; status: string }[]>('* as count')
+      .groupBy('status'),
+    db('ft_state_untracked')
+      .select('reason')
+      .count<{ count: string; reason: string }[]>('* as count')
+      .groupBy('reason'),
+  ]);
 
-  await checkArchival(
-    rpc,
-    ARCHIVAL_PROBE_ACCOUNT,
-    Math.max(1, head - ARCHIVAL_PROBE_DEPTH),
-  );
+  audit.statusContracts.reset();
+  audit.untrackedContracts.reset();
 
-  logger.info('ft state audit: archival rpc confirmed');
+  for (const row of statuses) {
+    audit.statusContracts.set({ status: row.status }, Number(row.count));
+  }
+
+  for (const row of reasons) {
+    audit.untrackedContracts.set({ reason: row.reason }, Number(row.count));
+  }
 };
 
-export const syncAudit = async (db: Knex, rpc: RPC): Promise<void> => {
-  syncRoster(db).catch((error) => {
-    logger.error(error, 'ft state audit: roster sync crashed');
-    sentry.captureException(error);
-  });
+export const syncAudit = async (db: Knex, rpc: AuditRpc): Promise<void> => {
+  let reported = 0;
 
   for (;;) {
+    let worked = false;
+
+    if (Date.now() - reported > REPORT_EVERY_MS) {
+      reported = Date.now();
+      await summarize(db).catch((error) => {
+        logger.error(error, 'ft state audit: report failed');
+      });
+    }
+
     try {
-      await tick(db, rpc);
+      worked = await tick(db, rpc);
     } catch (error) {
       logger.error(error, 'ft state audit: tick failed');
       sentry.captureException(error);
     }
 
-    await sleep(config.verifyIntervalMs);
+    await sleep(
+      worked ? config.verifyIntervalMs : config.verifyIntervalMs * 10,
+    );
   }
 };

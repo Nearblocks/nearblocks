@@ -1,4 +1,3 @@
-import { Knex } from 'nb-knex';
 import { FTStateBalance } from 'nb-types';
 import {
   decodeBorshAccountKey,
@@ -7,34 +6,30 @@ import {
   decodeU128LEAt,
   isAccountId,
   readJsonPath,
-  retry,
 } from 'nb-utils';
 
-import config from '#config';
+import { splitAccountKey } from '#libs/decode';
+import { isDataDeletion, isDataUpdate } from '#libs/guards';
+import { getLayout } from '#libs/layouts';
 import {
-  isContractCodeUpdate,
-  isDataDeletion,
-  isDataUpdate,
-} from '#libs/guards';
-import { PREFIXES } from '#libs/layouts';
+  applyResolved,
+  applyShardCode,
+  createCodeChanges,
+  isFtContract,
+} from '#services/code';
 import {
-  clearUntracked,
-  collectEvidence,
-  getLayout,
-  isUntracked,
-  markUntracked,
-} from '#services/detect';
-import { noteContract } from '#services/roster';
-import {
-  Evidence,
+  BlockResult,
+  CodeState,
   FTMessage,
   FTShard,
   Layout,
   Resolved,
+  ResolvedGlobals,
+  StateChange,
   StorageWrite,
 } from '#types/types';
 
-const EMPTY_EVIDENCE: Evidence = { accounts: new Set(), mints: new Map() };
+const EMPTY_PREFIX = Buffer.alloc(0);
 
 const resolveBorsh = (
   contract: string,
@@ -52,7 +47,7 @@ const resolveBorsh = (
     );
   }
 
-  if (value === null) return { account, amount: 0n };
+  if (value === null) return { account, amount: 0n, prefix: layout.keyPrefix };
 
   if (layout.valueOffset === null) {
     if (value.length !== 16) {
@@ -62,7 +57,7 @@ const resolveBorsh = (
       );
     }
 
-    return { account, amount: decodeU128LE(value) };
+    return { account, amount: decodeU128LE(value), prefix: layout.keyPrefix };
   }
 
   const amount = decodeU128LEAt(value, layout.valueOffset);
@@ -75,7 +70,7 @@ const resolveBorsh = (
     );
   }
 
-  return { account, amount };
+  return { account, amount, prefix: layout.keyPrefix };
 };
 
 const resolveIndexed = (
@@ -113,7 +108,7 @@ const resolveIndexed = (
     );
   }
 
-  return { account: decoded.text, amount };
+  return { account: decoded.text, amount, prefix };
 };
 
 const resolveJson = (
@@ -151,7 +146,9 @@ const resolveJson = (
     );
   }
 
-  if (amount === undefined || amount === null) return { account, amount: 0n };
+  if (amount === undefined || amount === null) {
+    return { account, amount: 0n, prefix };
+  }
 
   if (typeof amount !== 'string' && typeof amount !== 'number') {
     throw new Error(
@@ -160,7 +157,7 @@ const resolveJson = (
     );
   }
 
-  return { account, amount: BigInt(amount) };
+  return { account, amount: BigInt(amount), prefix };
 };
 
 const resolveStatic = (
@@ -177,167 +174,98 @@ const resolveStatic = (
   return resolveBorsh(contract, layout, write.key, write.value);
 };
 
-const resolveGlobal = (
-  contract: string,
+export const resolveCandidate = (
   key: Buffer,
   value: Buffer | null,
-  evidence: Evidence,
 ): null | Resolved => {
-  let account: null | string = null;
+  const split = splitAccountKey(key);
 
-  for (const prefix of PREFIXES) {
-    const decoded = decodeBorshAccountKey(key, prefix);
-    if (decoded === null || !isAccountId(decoded)) continue;
-
-    if (account !== null) {
-      throw new Error(
-        `contradiction: ${contract} key matches more than one global prefix`,
-      );
-    }
-
-    account = decoded;
-  }
-
-  if (account === null) return null;
+  if (!split) return null;
 
   if (value === null) {
-    if (!evidence.accounts.has(account)) return null;
-
-    return { account, amount: 0n };
+    return { account: split.account, amount: 0n, prefix: split.prefix };
   }
 
   if (value.length !== 16) return null;
 
-  return { account, amount: decodeU128LE(value) };
+  return {
+    account: split.account,
+    amount: decodeU128LE(value),
+    prefix: split.prefix,
+  };
 };
 
-export const storeFTState = async (
-  knex: Knex,
-  message: FTMessage,
-): Promise<void> => {
-  await Promise.all(
-    message.shards.map((shard) =>
-      storeShardFTState(knex, shard, message.block.header),
-    ),
-  );
-};
-
-const storeShardFTState = async (
-  knex: Knex,
+const buildShardRows = (
+  state: CodeState,
   shard: FTShard,
   block: FTMessage['block']['header'],
-): Promise<void> => {
-  const blockHeight = block.height;
-  const evidences = collectEvidence(shard);
-  const writesByContract = new Map<string, StorageWrite[]>();
-  const redeployed = new Set<string>();
-
-  for (const change of shard.stateChanges) {
-    if (isContractCodeUpdate(change)) {
-      redeployed.add(change.change.accountId);
-      continue;
-    }
-
+  rows: FTStateBalance[],
+  contracts: Set<string>,
+) => {
+  for (const change of shard.stateChanges as StateChange<unknown>[]) {
     const update = isDataUpdate(change);
+
     if (!update && !isDataDeletion(change)) continue;
 
     const contract = change.change.accountId;
+    const layout = getLayout(contract);
 
-    if (isUntracked(contract)) continue;
+    if (!layout && !isFtContract(state, contract)) continue;
 
-    const hasLayout = getLayout(contract) !== undefined;
-    if (!hasLayout && !evidences.has(contract)) continue;
-
-    const writes = writesByContract.get(contract) ?? [];
-
-    writes.push({
+    const write: StorageWrite = {
       causeReceiptHash: change.cause.receiptHash,
       key: Buffer.from(change.change.keyBase64, 'base64'),
       value: update ? Buffer.from(change.change.valueBase64, 'base64') : null,
+    };
+
+    const resolved = layout
+      ? resolveStatic(contract, layout, write)
+      : resolveCandidate(write.key, write.value);
+
+    if (!resolved) continue;
+
+    if (!isAccountId(resolved.account) || !isAccountId(contract)) {
+      throw new Error(
+        `contradiction: ${contract} produced an invalid account id at block ${block.height}`,
+      );
+    }
+
+    contracts.add(contract);
+
+    rows.push({
+      absolute_amount: resolved.amount.toString(),
+      affected_account_id: resolved.account,
+      block_height: block.height,
+      block_timestamp: block.timestampNanosec,
+      contract_account_id: contract,
+      index_in_chunk: change.index,
+      key_prefix: resolved.prefix.length ? resolved.prefix : EMPTY_PREFIX,
+      receipt_id: write.causeReceiptHash ?? null,
+      shard_id: shard.shardId,
     });
-
-    writesByContract.set(contract, writes);
   }
+};
 
-  if (redeployed.size) {
-    await Promise.all(
-      [...redeployed].map((contract) => clearUntracked(knex, contract)),
-    );
-  }
-
+export const buildBlock = (
+  message: FTMessage,
+  state: CodeState,
+  resolved: ResolvedGlobals = new Map(),
+): BlockResult => {
+  const header = message.block.header;
+  const changes = createCodeChanges();
+  const redeployed = new Set<string>();
+  const contracts = new Set<string>();
   const rows: FTStateBalance[] = [];
 
-  for (const [contract, writes] of writesByContract) {
-    const evidence = evidences.get(contract);
-    const layout = getLayout(contract);
-    const decodedAccounts = new Set<string>();
-    const candidateRows: FTStateBalance[] = [];
+  applyResolved(state, changes, header.height, resolved);
 
-    for (const write of writes) {
-      const resolved = layout
-        ? resolveStatic(contract, layout, write)
-        : resolveGlobal(
-            contract,
-            write.key,
-            write.value,
-            evidence ?? EMPTY_EVIDENCE,
-          );
-
-      if (!resolved) continue;
-
-      decodedAccounts.add(resolved.account);
-
-      candidateRows.push({
-        absolute_amount: resolved.amount.toString(),
-        affected_account_id: resolved.account,
-        block_height: blockHeight,
-        block_timestamp: block.timestampNanosec,
-        contract_account_id: contract,
-        index_in_chunk: 0,
-        receipt_id: write.causeReceiptHash ?? null,
-        shard_id: shard.shardId,
-      });
-    }
-
-    if (!layout && evidence) {
-      const contradicts = [...evidence.accounts].some(
-        (account) => !decodedAccounts.has(account),
-      );
-
-      if (contradicts) {
-        await markUntracked(knex, contract, blockHeight);
-        continue;
-      }
-    }
-
-    if (candidateRows.length) noteContract(knex, contract);
-
-    for (const row of candidateRows) {
-      row.index_in_chunk = rows.length;
-      rows.push(row);
-    }
+  for (const shard of message.shards) {
+    applyShardCode(state, changes, header.height, shard, redeployed);
   }
 
-  if (!rows.length) return;
-
-  for (const row of rows) {
-    if (
-      !isAccountId(row.affected_account_id) ||
-      !isAccountId(row.contract_account_id)
-    ) {
-      throw new Error(
-        `contradiction: ${row.contract_account_id} produced an invalid ` +
-          `account id at block ${blockHeight}`,
-      );
-    }
+  for (const shard of message.shards) {
+    buildShardRows(state, shard, header, rows, contracts);
   }
 
-  await retry(async () => {
-    for (let i = 0; i < rows.length; i += config.insertLimit) {
-      await knex('ft_state_balances')
-        .insert(rows.slice(i, i + config.insertLimit))
-        .onConflict(['block_timestamp', 'shard_id', 'index_in_chunk'])
-        .ignore();
-    }
-  });
+  return { changes, contracts, redeployed, rows };
 };

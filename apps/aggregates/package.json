@@ -11,9 +11,10 @@
   },
   "scripts": {
     "clean": "rimraf dist",
-    "build": "pnpm clean && tsc",
+    "build": "pnpm clean && tsc -p tsconfig.build.json",
     "lint": "tsc --noEmit && oxlint -c ../../.oxlintrc.json --fix .",
-    "lint:check": "tsc --noEmit && oxlint -c ../../.oxlintrc.json ."
+    "lint:check": "tsc --noEmit && oxlint -c ../../.oxlintrc.json .",
+    "test:local": "vitest run"
   },
   "dependencies": {
     "@sentry/node": "catalog:",
@@ -21,6 +22,7 @@
     "envalid": "catalog:"
   },
   "devDependencies": {
+    "@testcontainers/postgresql": "~12.1.0",
     "@types/node": "catalog:",
     "knex": "catalog:",
     "nb-knex": "workspace:*",
@@ -29,6 +31,7 @@
     "nb-types": "workspace:*",
     "nb-utils": "workspace:*",
     "rimraf": "~5.0",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

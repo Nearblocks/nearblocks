@@ -1,6 +1,8 @@
-import { BlockHeader, ExecutionStatus, Receipt } from 'nb-neardata';
+import { BlockHeader } from 'nb-neardata';
 import {
   FTKeyEncoding,
+  FTStateBalance,
+  FTStateCodeKind,
   FTStateVerificationStatus,
   FTValueEncoding,
   Network,
@@ -8,6 +10,8 @@ import {
 } from 'nb-types';
 
 export type Config = {
+  auditMaxLagSeconds: number;
+  auditSamples: number;
   dbCa: string;
   dbCert: string;
   dbKey: string;
@@ -23,22 +27,19 @@ export type Config = {
   rawConcurrency: number;
   rawLag: number;
   rawThreshold: number;
-  rpcUrl?: string;
+  rpcUrl: string;
   sentryDsn?: string;
   startBlockHeight: number;
   verifyCooldownDays: number;
-  verifyDrawAttempts: number;
   verifyIntervalMs: number;
-  verifyKey: string;
   verifyMaxAttempts: number;
-  verifyMinLagBlocks: number;
-  verifySamples: number;
-  verifySeedBatch: number;
+  verifyRecheckHours: number;
 };
 
 export type StateChange<TChange> = {
   cause: StateChangeCause;
   change: TChange;
+  index: number;
   type: StateChangeValueView;
 };
 
@@ -59,24 +60,23 @@ export type DataDeletion = {
   keyBase64: string;
 };
 
-export type AccountUpdate = {
-  accountId: string;
-  amount: string;
-  codeHash: string;
-  locked: string;
-  storagePaidAt: string;
-  storageUsage: string;
-};
-
 export type ContractCodeUpdate = {
   accountId: string;
+  codeBase64: string;
 };
 
+export type ContractCodeDeletion = {
+  accountId: string;
+};
+
+export type CodeAction =
+  | { accountId: string; type: 'use_global_account' }
+  | { hash: string; type: 'use_global' }
+  | { type: 'deploy_global_account' };
+
 export type FTOutcome = {
-  executionOutcome: {
-    outcome: { executorId: string; logs: string[]; status: ExecutionStatus };
-  };
-  receipt: null | Receipt;
+  actions: CodeAction[];
+  receiverId: string;
 };
 
 export type FTShard = {
@@ -86,7 +86,12 @@ export type FTShard = {
 };
 
 export type FTMessage = {
-  block: { header: Pick<BlockHeader, 'height' | 'timestampNanosec'> };
+  block: {
+    header: Pick<
+      BlockHeader,
+      'hash' | 'height' | 'prevHash' | 'timestampNanosec'
+    >;
+  };
   shards: FTShard[];
 };
 
@@ -100,24 +105,14 @@ export type Layout = {
   valuePath: null | string;
 };
 
-export type Evidence = {
-  accounts: Set<string>;
-  mints: Map<string, bigint>;
-};
-
-export type UntrackedReason = 'event_contradiction' | 'not_ft' | 'rpc_mismatch';
-
-export type EventLog = {
-  data?: unknown;
-  event?: string;
-  standard?: string;
-};
-
-export type FTEventData = {
-  amount?: string;
-  new_owner_id?: string;
-  old_owner_id?: string;
-  owner_id?: string;
+export type AuditRpc = {
+  balanceOf: (
+    contract: string,
+    account: string,
+    blockHeight: number,
+  ) => Promise<bigint>;
+  probe: () => Promise<void>;
+  totalSupply: (contract: string, blockHeight: number) => Promise<bigint>;
 };
 
 export type StorageWrite = {
@@ -126,13 +121,13 @@ export type StorageWrite = {
   value: Buffer | null;
 };
 
-export type Resolved = { account: string; amount: bigint };
+export type Resolved = { account: string; amount: bigint; prefix: Buffer };
+
+export type AccountKey = { account: string; prefix: Buffer };
 
 export type Raw<T> = {
   rows: T[];
 };
-
-export type Sample = { account: string; amount: bigint; blockHeight: number };
 
 export type VerifyStatus = FTStateVerificationStatus;
 
@@ -142,4 +137,39 @@ export type VerificationRow = {
   checked_at: null | string;
   contract: string;
   status: VerifyStatus;
+};
+
+export type CodeRef = { isFt: boolean; ref: null | string };
+
+export type CodeState = {
+  contracts: Map<string, CodeRef>;
+  globals: Map<string, boolean>;
+  stale: Map<string, number>;
+};
+
+export type ResolvedGlobals = Map<string, boolean>;
+
+export type GlobalFetcher = {
+  byAccount: (accountId: string) => Promise<string>;
+  byHash: (hash: string) => Promise<string>;
+};
+
+export type CodeRow = {
+  block_height: number;
+  is_ft: boolean;
+  kind: FTStateCodeKind;
+  ref: null | string;
+  subject: string;
+};
+
+export type CodeChanges = {
+  deletes: Map<string, { kind: FTStateCodeKind; subject: string }>;
+  upserts: Map<string, CodeRow>;
+};
+
+export type BlockResult = {
+  changes: CodeChanges;
+  contracts: Set<string>;
+  redeployed: Set<string>;
+  rows: FTStateBalance[];
 };

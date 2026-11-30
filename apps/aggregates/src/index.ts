@@ -4,6 +4,7 @@ import knex from '#libs/knex';
 import sentry from '#libs/sentry';
 import { syncFTHolders } from '#services/ft';
 import { syncFTStateHolders } from '#services/ftState';
+import { syncFTStateLayouts } from '#services/ftStateLayout';
 import { syncIntentsAccounts, syncIntentsStats } from '#services/intents';
 import { syncMTHolders } from '#services/mt';
 import { syncNFTHolders } from '#services/nft';
@@ -15,6 +16,7 @@ import { syncTvlStats } from '#services/tvl';
     await Promise.all([
       syncFTHolders(),
       syncFTStateHolders(),
+      syncFTStateLayouts(),
       syncNFTHolders(),
       syncNFTAccountHolders(),
       syncMTHolders(),

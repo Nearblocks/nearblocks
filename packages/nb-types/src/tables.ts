@@ -36,7 +36,9 @@ export interface TTables {
   ft_prices: PriceHistory;
   ft_prices_daily: PriceHistory;
   ft_state_balances: FTStateBalance;
+  ft_state_codes: FTStateCode;
   ft_state_holders: FTStateHolder;
+  ft_state_layouts: FTStateLayout;
   ft_state_untracked: FTStateUntracked;
   ft_state_verifications: FTStateVerification;
   mpc_derived_keys: MpcDerivedKey;
@@ -299,8 +301,29 @@ export type FTStateBalance = {
   block_timestamp: string;
   contract_account_id: string;
   index_in_chunk: number;
+  key_prefix: Buffer;
   receipt_id: null | string;
   shard_id: number;
+};
+
+export type FTStateCodeKind = 'contract' | 'global_account' | 'global_hash';
+
+export type FTStateCode = {
+  block_height: number;
+  is_ft: boolean;
+  kind: FTStateCodeKind;
+  ref: null | string;
+  subject: string;
+};
+
+export type FTStateLayoutStatus = 'ambiguous' | 'decided';
+
+export type FTStateLayout = {
+  contract: string;
+  decided_at: string;
+  key_prefix: Buffer | null;
+  score: string;
+  status: FTStateLayoutStatus;
 };
 
 export type FTContractLayoutStatus =
