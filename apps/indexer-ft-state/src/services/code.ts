@@ -3,7 +3,7 @@ import { FTStateCode, FTStateCodeKind } from 'nb-types';
 import { getCodeHash } from 'nb-utils';
 
 import { isContractCodeDeletion, isContractCodeUpdate } from '#libs/guards';
-import { readFunctionExports } from '#libs/wasm';
+import { hasWasmHeader, readFunctionExports } from '#libs/wasm';
 import {
   CodeAction,
   CodeChanges,
@@ -74,8 +74,10 @@ export const isFtCode = (
 
   if (cached !== undefined) return { hash, isFt: cached };
 
-  const exports = readFunctionExports(Buffer.from(codeBase64, 'base64'));
-  const isFt = FT_EXPORTS.every((name) => exports.has(name));
+  const code = Buffer.from(codeBase64, 'base64');
+  const isFt =
+    hasWasmHeader(code) &&
+    FT_EXPORTS.every((name) => readFunctionExports(code).has(name));
 
   if (parsed.size >= CACHE_LIMIT) parsed.clear();
 

@@ -88,6 +88,26 @@ describe('applyShardCode', () => {
     expect(changes.deletes.size).toBe(1);
   });
 
+  it('treats code that is not wasm as not FT instead of failing', () => {
+    const state = createCodeState([]);
+    const archive = Buffer.from('!<arch>\n/               0').toString(
+      'base64',
+    );
+
+    run(state, shard(0, [codeUpdate(0, 'token.near', ftCode())]));
+    const { changes } = run(
+      state,
+      shard(0, [codeUpdate(0, 'token.near', archive)]),
+      11,
+    );
+
+    expect(isFtContract(state, 'token.near')).toBe(false);
+    expect(changes.deletes.size).toBe(1);
+    expect(() =>
+      run(createCodeState([]), shard(0, [codeUpdate(0, 'junk.near', archive)])),
+    ).not.toThrow();
+  });
+
   it('drops the flag when the contract code is deleted', () => {
     const state = createCodeState([]);
 

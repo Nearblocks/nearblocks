@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { readFunctionExports } from '#libs/wasm';
+import { hasWasmHeader, readFunctionExports } from '#libs/wasm';
 import { FT_NAMES, wasm } from '#testing/helpers';
 
 describe('readFunctionExports', () => {
@@ -34,5 +34,19 @@ describe('readFunctionExports', () => {
     expect(() =>
       readFunctionExports(code.subarray(0, code.length - 6)),
     ).toThrow('wasm: section out of bounds');
+  });
+});
+
+describe('hasWasmHeader', () => {
+  it('accepts the wasm magic and version', () => {
+    expect(hasWasmHeader(wasm(FT_NAMES))).toBe(true);
+  });
+
+  it('rejects other bytes, such as a static archive deployed as code', () => {
+    expect(hasWasmHeader(Buffer.from('!<arch>\n/               0'))).toBe(
+      false,
+    );
+    expect(hasWasmHeader(Buffer.alloc(0))).toBe(false);
+    expect(hasWasmHeader(Buffer.from([0, 0x61, 0x73, 0x6d]))).toBe(false);
   });
 });

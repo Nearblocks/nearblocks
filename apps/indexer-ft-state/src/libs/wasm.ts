@@ -30,13 +30,12 @@ const readLeb = (
   }
 };
 
+export const hasWasmHeader = (code: Buffer): boolean =>
+  code.length >= WASM_HEADER_LENGTH &&
+  WASM_MAGIC.every((byte, index) => code[index] === byte);
+
 export const readFunctionExports = (code: Buffer): Set<string> => {
-  if (
-    code.length < WASM_HEADER_LENGTH ||
-    WASM_MAGIC.some((byte, index) => code[index] !== byte)
-  ) {
-    throw new Error('wasm: invalid header');
-  }
+  if (!hasWasmHeader(code)) throw new Error('wasm: invalid header');
 
   const names = new Set<string>();
   let offset = WASM_HEADER_LENGTH;
