@@ -11,6 +11,7 @@ import {
 import {
   codeDeletion,
   codeUpdate,
+  FT_NAMES,
   ftCode,
   message,
   outcome,
@@ -106,6 +107,34 @@ describe('applyShardCode', () => {
     expect(() =>
       run(createCodeState([]), shard(0, [codeUpdate(0, 'junk.near', archive)])),
     ).not.toThrow();
+  });
+
+  it('treats empty code as not FT instead of failing', () => {
+    const state = createCodeState([]);
+
+    run(state, shard(0, [codeUpdate(0, 'token.near', ftCode())]));
+    const { changes } = run(
+      state,
+      shard(0, [codeUpdate(0, 'token.near', '')]),
+      11,
+    );
+
+    expect(isFtContract(state, 'token.near')).toBe(false);
+    expect(changes.deletes.size).toBe(1);
+    expect(() =>
+      run(createCodeState([]), shard(0, [codeUpdate(0, 'empty.near', '')])),
+    ).not.toThrow();
+  });
+
+  it('treats malformed wasm with a valid header as not FT instead of failing', () => {
+    const state = createCodeState([]);
+    const code = wasm(FT_NAMES);
+    const truncated = code.subarray(0, code.length - 6).toString('base64');
+
+    expect(() =>
+      run(state, shard(0, [codeUpdate(0, 'broken.near', truncated)])),
+    ).not.toThrow();
+    expect(isFtContract(state, 'broken.near')).toBe(false);
   });
 
   it('drops the flag when the contract code is deleted', () => {

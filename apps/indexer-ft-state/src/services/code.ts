@@ -1,4 +1,5 @@
 import { Knex } from 'nb-knex';
+import { logger } from 'nb-logger';
 import { FTStateCode, FTStateCodeKind } from 'nb-types';
 import { getCodeHash } from 'nb-utils';
 
@@ -63,27 +64,35 @@ export const isFtContract = (state: CodeState, contract: string): boolean => {
   return state.globals.get(entry.ref) ?? false;
 };
 
-export const isFtCode = (
-  codeBase64: string,
-): { hash: string; isFt: boolean } => {
+export const isFtCode = (codeBase64: string): boolean => {
   const hash = getCodeHash(codeBase64);
 
-  if (!hash) throw new Error('empty contract code');
+  if (!hash) return false;
 
   const cached = parsed.get(hash);
 
-  if (cached !== undefined) return { hash, isFt: cached };
+  if (cached !== undefined) return cached;
 
   const code = Buffer.from(codeBase64, 'base64');
-  const isFt =
-    hasWasmHeader(code) &&
-    FT_EXPORTS.every((name) => readFunctionExports(code).has(name));
+  let isFt = false;
+
+  if (hasWasmHeader(code)) {
+    try {
+      const exports = readFunctionExports(code);
+
+      isFt = FT_EXPORTS.every((name) => exports.has(name));
+    } catch (error) {
+      logger.warn(
+        `ft state: ignoring malformed contract code ${hash}: ${error}`,
+      );
+    }
+  }
 
   if (parsed.size >= CACHE_LIMIT) parsed.clear();
 
   parsed.set(hash, isFt);
 
-  return { hash, isFt };
+  return isFt;
 };
 
 const upsert = (
@@ -230,13 +239,13 @@ export const resolveGlobals = async (
   const resolved: ResolvedGlobals = new Map();
 
   for (const hash of hashes) {
-    resolved.set(hashRef(hash), isFtCode(await fetcher.byHash(hash)).isFt);
+    resolved.set(hashRef(hash), isFtCode(await fetcher.byHash(hash)));
   }
 
   for (const account of accounts) {
     resolved.set(
       accountRef(account),
-      isFtCode(await fetcher.byAccount(account)).isFt,
+      isFtCode(await fetcher.byAccount(account)),
     );
   }
 
@@ -286,7 +295,7 @@ export const applyShardCode = (
   for (const change of shard.stateChanges) {
     if (isContractCodeUpdate(change)) {
       const contract = change.change.accountId;
-      const { isFt } = isFtCode(change.change.codeBase64);
+      const isFt = isFtCode(change.change.codeBase64);
 
       touched.add(contract);
       setDirect(state, changes, blockHeight, contract, isFt);
