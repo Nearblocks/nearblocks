@@ -5,6 +5,7 @@ import { upsertError } from '#libs/events';
 import { dbEvents } from '#libs/knex';
 import { fetchNFTMeta, fetchNFTTokenMeta } from '#libs/near';
 import { archivalRpc } from '#libs/rpc';
+import { collectTokenMetaBatch } from '#libs/tokenMetaScan';
 import { isDataError } from '#libs/utils';
 import {
   MetaContract,
@@ -16,8 +17,6 @@ import {
 } from '#types/types';
 
 const TOKEN_META_SCAN_CURSOR_KEY = 'nft_token_meta_scan_cursor';
-const TOKEN_META_CANDIDATE_BATCH = 3000;
-const TOKEN_META_PROCESS_BATCH = 25;
 const TOKEN_META_ARCHIVAL_BATCH = 25;
 const TOKEN_META_ARCHIVAL_MAX_ATTEMPTS = 6;
 
@@ -133,99 +132,14 @@ export const refreshNFTMeta = async () => {
 };
 
 export const syncNFTTokenMeta = async () => {
-  const cursorRow = await dbEvents('settings')
-    .where('key', TOKEN_META_SCAN_CURSOR_KEY)
-    .first();
-  const cursor = cursorRow?.value as
-    | { contract: string; token: string }
-    | undefined;
-
-  const { rows: batch } = await dbEvents.raw<
-    Raw<MetaContractToken & { eligible: boolean }>
-  >(
-    `
-      WITH candidates AS (
-        SELECT
-          contract,
-          token
-        FROM
-          nft_token_meta
-        WHERE
-          modified_at IS NULL
-          AND (
-            ?::text IS NULL
-            OR (contract, token) > (?::text, ?::text)
-          )
-        ORDER BY
-          contract,
-          token
-        LIMIT
-          ?
-      )
-      SELECT
-        contract,
-        token,
-        NOT EXISTS (
-          SELECT
-            1
-          FROM
-            errored_contracts ec
-          WHERE
-            ec.contract = candidates.contract
-            AND ec.type = 'nft'
-            AND ec.token = candidates.token
-            AND ec.attempts >= 3
-        )
-        AND NOT EXISTS (
-          SELECT
-            1
-          FROM
-            errored_contracts ec
-          WHERE
-            ec.contract = candidates.contract
-            AND ec.type = 'nft'
-            AND ec.token IS NULL
-            AND ec.attempts >= 3
-        ) AS eligible
-      FROM
-        candidates
-      ORDER BY
-        contract,
-        token
-    `,
-    [
-      cursor?.contract ?? null,
-      cursor?.contract ?? null,
-      cursor?.token ?? null,
-      TOKEN_META_CANDIDATE_BATCH,
-    ],
-  );
-
-  const last = batch[batch.length - 1];
-  const nextCursor =
-    batch.length < TOKEN_META_CANDIDATE_BATCH || !last
-      ? {} // wrapped past the end of the table -- start over next run
-      : { contract: last.contract, token: last.token };
-
-  await dbEvents('settings')
-    .insert({ key: TOKEN_META_SCAN_CURSOR_KEY, value: nextCursor })
-    .onConflict('key')
-    .merge();
-
-  const nfts = batch
-    .filter((row) => row.eligible)
-    .slice(0, TOKEN_META_PROCESS_BATCH);
-
-  const minted = await fetchMintHeights(nfts);
+  const nfts = await collectTokenMetaBatch({
+    cursorKey: TOKEN_META_SCAN_CURSOR_KEY,
+    table: 'nft_token_meta',
+    type: 'nft',
+  });
 
   await Promise.all(
-    minted.map((nft) =>
-      updateNFTTokenMeta(
-        nft.contract,
-        nft.token,
-        mintBlockId(nft.block_height),
-      ),
-    ),
+    nfts.map((nft) => updateNFTTokenMeta(nft.contract, nft.token)),
   );
 };
 
@@ -372,13 +286,9 @@ const bumpArchivalError = async (
   }
 };
 
-export const updateNFTTokenMeta = async (
-  contract: string,
-  token: string,
-  blockId?: number,
-) => {
+export const updateNFTTokenMeta = async (contract: string, token: string) => {
   try {
-    const outcome = await fetchNFTTokenMeta(contract, token, { blockId });
+    const outcome = await fetchNFTTokenMeta(contract, token);
 
     if (outcome.ok) {
       await updateTokenMeta(contract, token, outcome.data);
