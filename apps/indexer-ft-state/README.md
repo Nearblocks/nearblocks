@@ -23,7 +23,7 @@ The `settings` cursor key is fixed at `ft_state` and stores `{ sync, timestamp, 
 
 - `ft_state_balances`: one row per recorded write, with `key_prefix`.
 - `ft_state_codes`: FT classification of contracts and global code (`kind` = `contract`, `global_hash`, `global_account`).
-- `ft_state_layouts`: chosen prefix per contract (written by `aggregates`).
+- `ft_state_layouts`: chosen prefix per contract (written by `aggregates`). `decided` rows are visible. `ambiguous` with a null prefix means no layout. `ambiguous` with a prefix means its holders are being rebuilt in batches: the holders job already keeps it current, but readers must not use it until it turns `decided`.
 - `ft_state_verifications`, `ft_state_untracked`, `ft_state_holders`.
 
 Rows are never deleted from `ft_state_balances` or `ft_state_holders` when a contract is untracked. Every reader must anti-join `ft_state_untracked` and filter by the chosen layout (`ft_state_layouts.status = 'decided'` and `key_prefix = ft_state_balances.key_prefix`), as `aggregates` and `indexer-tvl` do.

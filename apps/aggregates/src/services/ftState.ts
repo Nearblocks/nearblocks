@@ -2,6 +2,7 @@ import { logger } from 'nb-logger';
 import { sleep } from 'nb-utils';
 
 import knex from '#libs/knex';
+import { HOLDERS_LOCK } from '#libs/layout';
 import Sentry from '#libs/sentry';
 import { big, getLimit } from '#libs/utils';
 
@@ -9,7 +10,9 @@ const OFFSET = 3_000_000_000n; // 3s in ns
 const TABLE = 'ft_state_holders';
 const SOURCE = 'ft_state_balances';
 const INDEXER_KEY = 'ft_state';
-const HOLDERS_LOCK = 4_120_001;
+const MIN_WINDOW = 1_000_000_000n; // 1s in ns
+
+let shrink = 1n;
 
 export const syncFTStateHolders = async () => {
   while (true) {
@@ -17,7 +20,7 @@ export const syncFTStateHolders = async () => {
   }
 };
 
-const holders = async () => {
+export const holders = async () => {
   try {
     const [settings, first, indexer] = await Promise.all([
       knex('settings').where('key', TABLE).first(),
@@ -43,7 +46,8 @@ const holders = async () => {
 
     const start = synced ? synced + 1n : oldest;
     let end = last - OFFSET;
-    const limit = BigInt(getLimit(start));
+    const full = BigInt(getLimit(start));
+    const limit = full / shrink > MIN_WINDOW ? full / shrink : MIN_WINDOW;
 
     if (end < start) {
       logger.warn(`${TABLE}: retrying... ${start} - ${end}`);
@@ -71,7 +75,6 @@ const holders = async () => {
             ${SOURCE} s
             JOIN ft_state_layouts l
               ON l.contract = s.contract_account_id
-              AND l.status = 'decided'
               AND l.key_prefix = s.key_prefix
           WHERE
             s.block_timestamp BETWEEN ? AND ?
@@ -99,7 +102,11 @@ const holders = async () => {
         .onConflict('key')
         .merge();
     });
+
+    if (shrink > 1n) shrink /= 2n;
   } catch (error) {
+    if (BigInt(getLimit(0n)) / shrink > MIN_WINDOW) shrink *= 2n;
+
     logger.error(error, 'syncFTStateHolders');
     Sentry.captureException(error);
     await sleep(5000);
