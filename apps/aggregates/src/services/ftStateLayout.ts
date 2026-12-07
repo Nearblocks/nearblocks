@@ -5,6 +5,7 @@ import { sleep } from 'nb-utils';
 import knex from '#libs/knex';
 import {
   decideLayout,
+  HOLDERS_LOCK,
   keepDecided,
   LayoutDecision,
   PrefixCount,
@@ -21,8 +22,8 @@ const PAUSE_MS = 200;
 const EVENT_SAMPLE = 500;
 const ACCOUNT_SAMPLE = 5_000;
 const INDEXER_KEY = 'ft_state';
-const HOLDERS_KEY = 'ft_state_holders';
-const HOLDERS_LOCK = 4_120_001;
+const DELETE_BATCH = 20_000;
+const BACKFILL_ROWS = 50_000;
 
 type Raw<T> = { rows: T[] };
 
@@ -31,20 +32,23 @@ type CountRow = { count: string; key_prefix: Buffer };
 const toCounts = (rows: CountRow[]): PrefixCount[] =>
   rows.map((row) => ({ count: Number(row.count), prefix: row.key_prefix }));
 
-const pending = async (): Promise<string[]> => {
+export const pending = async (exclude: string[] = []): Promise<string[]> => {
   const { rows } = await knex.raw<Raw<{ contract: string }>>(
     `
       SELECT v.contract
       FROM ft_state_verifications v
         LEFT JOIN ft_state_layouts l ON l.contract = v.contract
-      WHERE l.contract IS NULL
-        OR l.decided_at < NOW() - (
-          CASE WHEN l.status = 'decided' THEN INTERVAL '1 day' ELSE INTERVAL '1 hour' END
+      WHERE (
+          l.contract IS NULL
+          OR l.decided_at < NOW() - (
+            CASE WHEN l.status = 'decided' THEN INTERVAL '1 day' ELSE INTERVAL '1 hour' END
+          )
         )
+        AND NOT (v.contract = ANY(?::TEXT[]))
       ORDER BY l.decided_at ASC NULLS FIRST
       LIMIT ?
     `,
-    [BATCH],
+    [exclude, BATCH],
   );
 
   return rows.map((row) => row.contract);
@@ -132,11 +136,12 @@ const accountCounts = async (contract: string) => {
   return { counts: toCounts(rows), total: Number(totals[0]?.total ?? 0) };
 };
 
-export const upsertHolders = async (
+export const upsertAccounts = async (
   db: Knex,
   contract: string,
   prefix: Buffer,
-  since: null | string,
+  after: string,
+  upto: null | string,
 ) => {
   await db.raw(
     `
@@ -152,7 +157,8 @@ export const upsertHolders = async (
       WHERE
         contract_account_id = ?
         AND key_prefix = ?
-        ${since ? 'AND block_timestamp >= ?' : ''}
+        AND affected_account_id > ?
+        ${upto === null ? '' : 'AND affected_account_id <= ?'}
       ORDER BY
         affected_account_id,
         block_timestamp DESC,
@@ -165,26 +171,118 @@ export const upsertHolders = async (
       WHERE
         EXCLUDED.block_height >= ft_state_holders.block_height
     `,
-    since ? [contract, prefix, since] : [contract, prefix],
+    upto === null ? [contract, prefix, after] : [contract, prefix, after, upto],
   );
 };
 
-export const rebuildHolders = async (
-  trx: Knex,
+const nextBound = async (
   contract: string,
-  prefix: Buffer | null,
-) => {
-  await trx('ft_state_holders').where('contract', contract).del();
+  prefix: Buffer,
+  after: string,
+  rows: number,
+): Promise<null | string> => {
+  const { rows: found } = await knex.raw<Raw<{ affected_account_id: string }>>(
+    `
+      SELECT affected_account_id
+      FROM ft_state_balances
+      WHERE
+        contract_account_id = ?
+        AND key_prefix = ?
+        AND affected_account_id > ?
+      ORDER BY affected_account_id
+      LIMIT 1 OFFSET ?
+    `,
+    [contract, prefix, after, rows],
+  );
 
-  if (!prefix) return;
-
-  await upsertHolders(trx, contract, prefix, null);
+  return found[0]?.affected_account_id ?? null;
 };
 
-const holdersCursor = async (): Promise<null | string> => {
-  const settings = await knex('settings').where('key', HOLDERS_KEY).first();
+export const backfillHolders = async (
+  contract: string,
+  prefix: Buffer,
+  rows = BACKFILL_ROWS,
+) => {
+  let after = '';
 
-  return (settings?.value?.sync as string | undefined) ?? null;
+  for (;;) {
+    const bound = await nextBound(contract, prefix, after, rows);
+
+    await upsertAccounts(knex, contract, prefix, after, bound);
+
+    if (bound === null) return;
+
+    after = bound;
+  }
+};
+
+export const clearHolders = async (db: Knex, contract: string) => {
+  for (;;) {
+    const result = await db.raw<{ rowCount: number }>(
+      `
+        DELETE FROM ft_state_holders
+        WHERE
+          contract = ?
+          AND account IN (
+            SELECT account FROM ft_state_holders WHERE contract = ? LIMIT ?
+          )
+      `,
+      [contract, contract, DELETE_BATCH],
+    );
+
+    if (!result.rowCount) return;
+  }
+};
+
+const writeLayout = async (
+  db: Knex,
+  contract: string,
+  layout: LayoutDecision,
+) => {
+  await db('ft_state_layouts')
+    .insert({
+      contract,
+      decided_at: knex.fn.now(),
+      key_prefix: layout.prefix,
+      score: layout.score.toFixed(6),
+      status: layout.status,
+    })
+    .onConflict('contract')
+    .merge();
+};
+
+const writeLocked = async (contract: string, layout: LayoutDecision) => {
+  await knex.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(?)', [HOLDERS_LOCK]);
+    await writeLayout(trx, contract, layout);
+  });
+};
+
+export const rebuildLayout = async (
+  contract: string,
+  previous: { key_prefix: Buffer | null; status: string } | undefined,
+  next: LayoutDecision,
+  rows = BACKFILL_ROWS,
+) => {
+  if (previous?.key_prefix) {
+    await writeLocked(contract, {
+      prefix: null,
+      score: next.score,
+      status: 'ambiguous',
+    });
+  }
+
+  await clearHolders(knex, contract);
+
+  if (!next.prefix) {
+    await writeLayout(knex, contract, next);
+
+    return;
+  }
+
+  await writeLocked(contract, { ...next, status: 'ambiguous' });
+  await backfillHolders(contract, next.prefix, rows);
+  await writeLayout(knex, contract, next);
 };
 
 export const evaluate = async (contract: string, until: string) => {
@@ -202,30 +300,14 @@ export const evaluate = async (contract: string, until: string) => {
 
   const previous = await knex('ft_state_layouts').where({ contract }).first();
   const next = keepDecided(previous, decision);
-  const changed = !sameLayout(previous, next);
-  const since = changed ? await holdersCursor() : null;
 
-  await knex.transaction(async (trx) => {
-    await trx.raw('SELECT pg_advisory_xact_lock(?)', [HOLDERS_LOCK]);
+  if (sameLayout(previous, next)) {
+    await writeLayout(knex, contract, next);
 
-    if (changed) await rebuildHolders(trx, contract, next.prefix);
+    return;
+  }
 
-    await trx('ft_state_layouts')
-      .insert({
-        contract,
-        decided_at: knex.fn.now(),
-        key_prefix: next.prefix,
-        score: next.score.toFixed(6),
-        status: next.status,
-      })
-      .onConflict('contract')
-      .merge();
-  });
-
-  if (!changed) return;
-
-  if (since && next.prefix)
-    await upsertHolders(knex, contract, next.prefix, since);
+  await rebuildLayout(contract, previous, next);
 
   logger.info(
     `ft state layout: ${contract}: ${next.status}` +
@@ -243,15 +325,17 @@ const layouts = async (): Promise<number> => {
     return 0;
   }
 
-  const contracts = await pending();
+  const now = Date.now();
+
+  for (const [contract, failedAt] of failures) {
+    if (now - failedAt >= RETRY_AFTER_MS) failures.delete(contract);
+  }
+
+  const contracts = await pending([...failures.keys()]);
 
   let evaluated = 0;
 
   for (const contract of contracts) {
-    const failedAt = failures.get(contract);
-
-    if (failedAt && Date.now() - failedAt < RETRY_AFTER_MS) continue;
-
     try {
       await evaluate(contract, until);
       failures.delete(contract);

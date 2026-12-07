@@ -25,17 +25,33 @@ vi.mock('#libs/knex', () => ({
 
 vi.mock('#libs/sentry', () => ({ default: { captureException: vi.fn() } }));
 
+type Decision = {
+  prefix: Buffer | null;
+  score: number;
+  status: 'ambiguous' | 'decided';
+};
+
 let container: Awaited<ReturnType<typeof startTestDb>>['container'];
 let evaluate: (contract: string, until: string) => Promise<void>;
-let upsertHolders: (
+let upsertAccounts: (
   db: Knex,
   contract: string,
   prefix: Buffer,
-  since: null | string,
+  after: string,
+  upto: null | string,
 ) => Promise<void>;
+let rebuildLayout: (
+  contract: string,
+  previous: { key_prefix: Buffer | null; status: string } | undefined,
+  next: Decision,
+  rows?: number,
+) => Promise<void>;
+let holdersJob: () => Promise<void>;
+let pending: (exclude?: string[]) => Promise<string[]>;
 
 const BASE = 1_700_000_000_000_000_000n;
 const UNTIL = String(BASE + 1_000_000_000_000n);
+const DAY = 86_400_000_000_000n;
 const p = (hex: string) => Buffer.from(hex, 'hex');
 
 type Rows = (table: string) => ReturnType<Knex>;
@@ -48,7 +64,9 @@ beforeAll(async () => {
 
   holder.db = started.db;
   container = started.container;
-  ({ evaluate, upsertHolders } = await import('#services/ftStateLayout'));
+  ({ evaluate, pending, rebuildLayout, upsertAccounts } =
+    await import('#services/ftStateLayout'));
+  ({ holders: holdersJob } = await import('#services/ftState'));
 });
 
 afterAll(async () => {
@@ -61,6 +79,63 @@ beforeEach(async () => {
     'TRUNCATE ft_state_balances, ft_events, ft_state_holders, ft_state_untracked, ft_state_layouts, settings',
   );
   await holder.db.raw('DROP TRIGGER IF EXISTS boom ON ft_state_holders');
+  await holder.db.raw('DROP TRIGGER IF EXISTS stale ON ft_state_holders');
+  await holder.db.raw('DROP SEQUENCE IF EXISTS once');
+  await holder.db.raw('CREATE SEQUENCE once');
+});
+
+const reference = async (contract: string, prefix: string) =>
+  (
+    await holder.db.raw(
+      `
+        SELECT DISTINCT ON (affected_account_id)
+          affected_account_id AS account, absolute_amount::TEXT AS amount
+        FROM ft_state_balances
+        WHERE contract_account_id = ? AND key_prefix = ?
+        ORDER BY affected_account_id, block_timestamp DESC, shard_id DESC, index_in_chunk DESC
+      `,
+      [contract, p(prefix)],
+    )
+  ).rows;
+
+const holders = (contract: string) =>
+  rows()('ft_state_holders').where({ contract }).orderBy('account');
+
+const stored = async (contract: string) =>
+  (await holders(contract)).map((row: { account: string; amount: string }) => ({
+    account: row.account,
+    amount: row.amount,
+  }));
+
+const spread = async (contract: string, prefix: string, days: number) => {
+  let index = 0;
+
+  for (let day = 0; day < days; day++) {
+    for (let n = 0; n < 6; n++) {
+      index += 1;
+      await rows()('ft_state_balances').insert({
+        absolute_amount: day * 100 + n,
+        affected_account_id: `a${(day * 7 + n) % 23}.near`,
+        block_height: 1000 + index,
+        block_timestamp: String(
+          BASE + BigInt(day) * DAY + BigInt(n) * 1_000_000_000n,
+        ),
+        contract_account_id: contract,
+        index_in_chunk: index,
+        key_prefix: p(prefix),
+        receipt_id: `${contract}-${index}`,
+        shard_id: 0,
+      });
+    }
+  }
+
+  return BASE + BigInt(days) * DAY;
+};
+
+const decided = (prefix: string): Decision => ({
+  prefix: p(prefix),
+  score: 1,
+  status: 'decided',
 });
 
 const balances = async (
@@ -111,8 +186,18 @@ const prefixOf = (row?: { key_prefix: Buffer | null }) =>
 const layout = (contract: string) =>
   rows()('ft_state_layouts').where({ contract }).first();
 
-const holders = (contract: string) =>
-  rows()('ft_state_holders').where({ contract }).orderBy('account');
+const failOn = async (condition: string) => {
+  await holder.db.raw(`
+    CREATE OR REPLACE FUNCTION fail_boom() RETURNS TRIGGER AS $$
+    BEGIN
+      IF ${condition} THEN RAISE EXCEPTION 'boom'; END IF;
+      RETURN NEW;
+    END $$ LANGUAGE plpgsql
+  `);
+  await holder.db.raw(
+    'CREATE TRIGGER boom BEFORE INSERT ON ft_state_holders FOR EACH ROW EXECUTE FUNCTION fail_boom()',
+  );
+};
 
 describe('evaluate', () => {
   it('decides the balance map over a side map and builds the holders', async () => {
@@ -122,14 +207,14 @@ describe('evaluate', () => {
 
     await evaluate('tok.near', UNTIL);
 
-    const decided = await layout('tok.near');
+    const row = await layout('tok.near');
 
-    expect(decided?.status).toBe('decided');
-    expect(prefixOf(decided)).toBe('00');
+    expect(row?.status).toBe('decided');
+    expect(prefixOf(row)).toBe('00');
     expect(await holders('tok.near')).toHaveLength(7);
     expect(
       (await holders('tok.near')).some(
-        (row: { amount: string }) => row.amount === '999999',
+        (holderRow: { amount: string }) => holderRow.amount === '999999',
       ),
     ).toBe(false);
   });
@@ -154,26 +239,6 @@ describe('evaluate', () => {
     expect(await holders('tok.near')).toHaveLength(7);
   });
 
-  it('rolls back the layout when the holders rebuild fails', async () => {
-    await balances('boom.near', '00', 60, 1);
-    await events('boom.near', '00', 60, 1);
-    await holder.db.raw(`
-      CREATE OR REPLACE FUNCTION fail_boom() RETURNS TRIGGER AS $$
-      BEGIN
-        IF NEW.contract = 'boom.near' THEN RAISE EXCEPTION 'boom'; END IF;
-        RETURN NEW;
-      END $$ LANGUAGE plpgsql
-    `);
-    await holder.db.raw(
-      'CREATE TRIGGER boom BEFORE INSERT ON ft_state_holders FOR EACH ROW EXECUTE FUNCTION fail_boom()',
-    );
-
-    await expect(evaluate('boom.near', UNTIL)).rejects.toThrow('boom');
-
-    expect(await layout('boom.near')).toBeUndefined();
-    expect(await holders('boom.near')).toHaveLength(0);
-  });
-
   it('does not expose a contract that stays ambiguous', async () => {
     await balances('even.near', '00', 40, 1);
     await balances('even.near', '01', 40, 2);
@@ -182,77 +247,136 @@ describe('evaluate', () => {
 
     await evaluate('even.near', UNTIL);
 
-    expect((await layout('even.near'))?.status).toBe('ambiguous');
+    const row = await layout('even.near');
+
+    expect(row?.status).toBe('ambiguous');
+    expect(prefixOf(row)).toBeNull();
     expect(await holders('even.near')).toHaveLength(0);
+  });
+
+  it('clears holders left by a stopped rebuild when the layout turns out ambiguous', async () => {
+    await balances('left.near', '00', 40, 1);
+    await balances('left.near', '01', 40, 2);
+    await events('left.near', '00', 20, 1);
+    await events('left.near', '01', 20, 2);
+    await rows()('ft_state_layouts').insert({
+      contract: 'left.near',
+      key_prefix: p('00'),
+      score: 1,
+      status: 'ambiguous',
+    });
+    await rows()('ft_state_holders').insert({
+      account: 'acct1.near',
+      amount: 10,
+      block_height: 101,
+      contract: 'left.near',
+    });
+
+    await evaluate('left.near', UNTIL);
+
+    const row = await layout('left.near');
+
+    expect(row?.status).toBe('ambiguous');
+    expect(prefixOf(row)).toBeNull();
+    expect(await holders('left.near')).toHaveLength(0);
   });
 });
 
-describe('upsertHolders catch-up', () => {
-  it('adds rows written at or after the cursor that were skipped', async () => {
-    await balances('tok.near', '00', 20, 1);
-    await events('tok.near', '00', 20, 1);
-    await evaluate('tok.near', UNTIL);
+describe('rebuild', () => {
+  it('builds the same holders as one full query, batch by batch', async () => {
+    await spread('big.near', '00', 40);
 
-    await rows()('ft_state_balances').insert({
-      absolute_amount: 777,
-      affected_account_id: 'late.near',
-      block_height: 500,
-      block_timestamp: String(BASE + 50_000_000_000n),
-      contract_account_id: 'tok.near',
-      index_in_chunk: 9,
-      key_prefix: p('00'),
-      receipt_id: 'late',
-      shard_id: 0,
-    });
+    await rebuildLayout('big.near', undefined, decided('00'), 7);
 
-    await upsertHolders(
-      holder.db,
-      'tok.near',
-      p('00'),
-      String(BASE + 40_000_000_000n),
-    );
-
-    expect(
-      (await holders('tok.near')).find(
-        (row: { account: string }) => row.account === 'late.near',
-      )?.amount,
-    ).toBe('777');
+    expect(await stored('big.near')).toEqual(await reference('big.near', '00'));
+    expect((await layout('big.near'))?.status).toBe('decided');
   });
 
-  it('keeps holders current while a contract is excluded, so re-including is instant', async () => {
+  it('stays hidden with its target prefix when it stops halfway, then finishes', async () => {
+    await spread('half.near', '00', 10);
+    await failOn("NEW.contract = 'half.near' AND NEW.account > 'a2'");
+
+    await expect(
+      rebuildLayout('half.near', undefined, decided('00'), 5),
+    ).rejects.toThrow('boom');
+
+    const stopped = await layout('half.near');
+
+    expect(await holders('half.near')).not.toHaveLength(0);
+    expect(stopped?.status).toBe('ambiguous');
+    expect(prefixOf(stopped)).toBe('00');
+
+    await holder.db.raw('DROP TRIGGER boom ON ft_state_holders');
+    await rebuildLayout('half.near', stopped, decided('00'), 5);
+
+    expect(await stored('half.near')).toEqual(
+      await reference('half.near', '00'),
+    );
+    expect((await layout('half.near'))?.status).toBe('decided');
+  });
+
+  it('hides a decided contract while its prefix changes', async () => {
     await balances('tok.near', '00', 20, 1);
     await events('tok.near', '00', 20, 1);
     await evaluate('tok.near', UNTIL);
+    await balances('tok.near', '01', 5, 2, () => 999_999);
+    await failOn("NEW.contract = 'tok.near'");
 
-    await rows()('ft_state_untracked').insert({
-      block_height: 0,
-      contract: 'tok.near',
-      reason: 'manual',
-    });
-    await rows()('ft_state_balances').insert({
-      absolute_amount: 4242,
-      affected_account_id: 'during.near',
-      block_height: 600,
-      block_timestamp: String(BASE + 60_000_000_000n),
-      contract_account_id: 'tok.near',
-      index_in_chunk: 9,
+    await expect(
+      rebuildLayout(
+        'tok.near',
+        { key_prefix: p('00'), status: 'decided' },
+        decided('01'),
+      ),
+    ).rejects.toThrow('boom');
+
+    expect((await layout('tok.near'))?.status).toBe('ambiguous');
+
+    await holder.db.raw('DROP TRIGGER boom ON ft_state_holders');
+    await rebuildLayout('tok.near', await layout('tok.near'), decided('01'));
+
+    expect(prefixOf(await layout('tok.near'))).toBe('01');
+    expect(
+      (await holders('tok.near')).every(
+        (row: { amount: string }) => row.amount === '999999',
+      ),
+    ).toBe(true);
+  });
+
+  it('hides a token left building on another prefix before clearing it', async () => {
+    await balances('flip.near', '00', 10, 1);
+    await balances('flip.near', '01', 5, 2, () => 999_999);
+    await rows()('ft_state_layouts').insert({
+      contract: 'flip.near',
       key_prefix: p('00'),
-      receipt_id: 'during',
-      shard_id: 0,
+      score: 1,
+      status: 'ambiguous',
     });
-
-    await upsertHolders(
-      holder.db,
-      'tok.near',
-      p('00'),
-      String(BASE + 40_000_000_000n),
+    await holder.db.raw(`
+      CREATE OR REPLACE FUNCTION stale_write() RETURNS TRIGGER AS $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM ft_state_layouts
+          WHERE contract = 'flip.near' AND key_prefix = '\\x00'::BYTEA
+        ) THEN
+          INSERT INTO ft_state_holders (contract, account, amount, block_height)
+          VALUES ('flip.near', 'acct1.near', 1, 9999999)
+          ON CONFLICT DO NOTHING;
+        END IF;
+        RETURN NULL;
+      END $$ LANGUAGE plpgsql
+    `);
+    await holder.db.raw(
+      'CREATE TRIGGER stale AFTER DELETE ON ft_state_holders FOR EACH STATEMENT EXECUTE FUNCTION stale_write()',
     );
 
-    expect(
-      (await holders('tok.near')).find(
-        (row: { account: string }) => row.account === 'during.near',
-      )?.amount,
-    ).toBe('4242');
+    await rebuildLayout('flip.near', await layout('flip.near'), decided('01'));
+    await holder.db.raw('DROP TRIGGER stale ON ft_state_holders');
+
+    expect(prefixOf(await layout('flip.near'))).toBe('01');
+    expect(await stored('flip.near')).toEqual(
+      await reference('flip.near', '01'),
+    );
   });
 
   it('never replaces a holder with an older block', async () => {
@@ -264,12 +388,103 @@ describe('upsertHolders catch-up', () => {
       .where({ account: 'acct1.near', contract: 'tok.near' })
       .update({ amount: 12345, block_height: 9_999_999 });
 
-    await upsertHolders(holder.db, 'tok.near', p('00'), null);
+    await upsertAccounts(holder.db, 'tok.near', p('00'), '', null);
 
     expect(
       (await holders('tok.near')).find(
         (row: { account: string }) => row.account === 'acct1.near',
       )?.amount,
     ).toBe('12345');
+  });
+});
+
+describe('pending', () => {
+  it('leaves contracts in backoff out of the pending list', async () => {
+    await rows()('ft_state_verifications').del();
+
+    for (let n = 0; n < 30; n++) {
+      await rows()('ft_state_verifications').insert({ contract: `p${n}.near` });
+    }
+
+    const failing = Array.from({ length: 25 }, (_, n) => `p${n}.near`);
+    const listed = await pending(failing);
+
+    expect(listed).toHaveLength(5);
+    expect(listed.some((contract) => failing.includes(contract))).toBe(false);
+  });
+});
+
+describe('holders job', () => {
+  const runTo = async (end: bigint) => {
+    const cursor = async () =>
+      (await rows()('settings').where('key', 'ft_state_holders').first())?.value
+        ?.sync;
+
+    for (let i = 0; i < 400 && BigInt((await cursor()) ?? 0) < end; i++) {
+      await holdersJob();
+    }
+
+    return cursor();
+  };
+
+  const indexerAt = async (end: bigint) => {
+    await rows()('settings')
+      .insert({
+        key: 'ft_state',
+        value: { timestamp: String(end + 10_000_000_000n) },
+      })
+      .onConflict('key')
+      .merge();
+  };
+
+  it('writes contracts that are being built but not plain ambiguous ones', async () => {
+    const end = await spread('build.near', '00', 2);
+
+    await balances('plain.near', '00', 5, 3);
+    await rows()('ft_state_layouts').insert([
+      {
+        contract: 'build.near',
+        key_prefix: p('00'),
+        score: 1,
+        status: 'ambiguous',
+      },
+      {
+        contract: 'plain.near',
+        key_prefix: null,
+        score: 0.5,
+        status: 'ambiguous',
+      },
+    ]);
+    await indexerAt(end);
+
+    await runTo(end);
+
+    expect(await stored('build.near')).toEqual(
+      await reference('build.near', '00'),
+    );
+    expect(await holders('plain.near')).toHaveLength(0);
+  });
+
+  it('halves the window after a failure and never skips a range', async () => {
+    const end = await spread('job.near', '00', 3);
+
+    await rows()('ft_state_layouts').insert({
+      contract: 'job.near',
+      key_prefix: p('00'),
+      score: 1,
+      status: 'decided',
+    });
+    await indexerAt(end);
+    await failOn("NEW.contract = 'job.near' AND nextval('once') = 1");
+
+    await holdersJob();
+
+    expect(
+      (await rows()('settings').where('key', 'ft_state_holders').first())
+        ?.value,
+    ).toBeUndefined();
+
+    expect(BigInt(await runTo(end))).toBeGreaterThanOrEqual(end);
+    expect(await stored('job.near')).toEqual(await reference('job.near', '00'));
   });
 });

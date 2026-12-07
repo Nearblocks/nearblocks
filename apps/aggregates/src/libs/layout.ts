@@ -6,6 +6,7 @@ export type LayoutDecision = {
   status: 'ambiguous' | 'decided';
 };
 
+export const HOLDERS_LOCK = 4_120_001;
 export const MIN_EVENTS = 10;
 export const MIN_SCORE = 0.5;
 export const MIN_ACCOUNTS = 3;
