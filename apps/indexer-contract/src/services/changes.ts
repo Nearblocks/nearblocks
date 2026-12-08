@@ -4,6 +4,7 @@ import {
   StateChange as BStateChange,
   ExecutionOutcomeWithReceipt,
   ExecutionStatus,
+  IndexerTransactionWithOutcome,
   Message,
   Shard,
 } from 'nb-neardata';
@@ -56,13 +57,81 @@ export const storeChunkChanges = async (
   block: BlockHeader,
 ) => {
   const changes = getStateChanges(shard.stateChanges);
+  const transactionCode = getTransactionChanges(
+    shard.chunk?.transactions ?? [],
+    block,
+  );
   const { code } = getReceiptChanges(
     shard.receiptExecutionOutcomes,
     changes.code,
     block,
   );
 
-  await Promise.all([insertCodeChanges(knex, shard.shardId, code)]);
+  await Promise.all([
+    insertCodeChanges(knex, shard.shardId, [...transactionCode, ...code]),
+  ]);
+};
+
+const getUniversalCodeEvent = (
+  stateInitBase64: string,
+  accountId: string,
+  receiptId: string,
+  block: BlockHeader,
+): ContractCodeEvent | null => {
+  const stateInit = decodeUniversalStateInit(stateInitBase64);
+
+  if (!stateInit) {
+    throw new Error(
+      `Malformed universal state init in successful ${receiptId} at block_height ${block.height}`,
+    );
+  }
+
+  if (!stateInit.code) return null;
+
+  return {
+    block_height: block.height,
+    block_timestamp: block.timestampNanosec,
+    code_base64: null,
+    code_hash: null,
+    contract_account_id: accountId,
+    event_type: ContractEventType.UPDATE,
+    global_account_id:
+      'account_id' in stateInit.code ? stateInit.code.account_id : null,
+    global_code_hash: 'hash' in stateInit.code ? stateInit.code.hash : null,
+    index_in_chunk: 0,
+    receipt_id: receiptId,
+    shard_id: 0,
+  };
+};
+
+const getTransactionChanges = (
+  transactions: IndexerTransactionWithOutcome[],
+  block: BlockHeader,
+) => {
+  const result: ContractCodeEvent[] = [];
+
+  for (const txn of transactions) {
+    const transaction = txn.transaction;
+
+    if (
+      transaction.kind !== 'external_call' ||
+      !transaction.stateInit ||
+      !isExecutionSuccess(txn.outcome.executionOutcome.outcome.status)
+    ) {
+      continue;
+    }
+
+    const event = getUniversalCodeEvent(
+      transaction.stateInit,
+      transaction.contractId,
+      transaction.transactionId,
+      block,
+    );
+
+    if (event) result.push(event);
+  }
+
+  return result;
 };
 
 const getStateChanges = (stateChanges: BStateChange[]) => {
@@ -209,33 +278,14 @@ const getReceiptChanges = (
             shard_id: 0, // placeholder; actual value will be set later
           });
         } else if (isUniversalStateInitAction(action)) {
-          const stateInit = decodeUniversalStateInit(
+          const event = getUniversalCodeEvent(
             action.UniversalStateInit.stateInit,
+            outcome.receipt.receiverId,
+            receiptId,
+            block,
           );
 
-          if (!stateInit) {
-            throw new Error(
-              `Malformed UniversalStateInit in successful receipt ${receiptId}`,
-            );
-          }
-
-          if (!stateInit.code) continue;
-
-          result.code.push({
-            block_height: block.height,
-            block_timestamp: block.timestampNanosec,
-            code_base64: null,
-            code_hash: null,
-            contract_account_id: outcome.receipt.receiverId,
-            event_type: ContractEventType.UPDATE,
-            global_account_id:
-              'account_id' in stateInit.code ? stateInit.code.account_id : null,
-            global_code_hash:
-              'hash' in stateInit.code ? stateInit.code.hash : null,
-            index_in_chunk: 0,
-            receipt_id: receiptId,
-            shard_id: 0,
-          });
+          if (event) result.code.push(event);
         }
       }
     }

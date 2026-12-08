@@ -21,7 +21,7 @@ export interface IndexerBlock {
     chunk: {
       transactions: {
         outcome: Outcome;
-        transaction: { hash: string };
+        transaction: ChunkTransaction;
       }[];
     } | null;
     receipt_execution_outcomes: ReceiptOutcome[];
@@ -29,6 +29,15 @@ export interface IndexerBlock {
   }[];
   tracked_shards?: number[];
 }
+
+type ChunkTransaction =
+  | { hash: string; kind?: 'signed' }
+  | { kind: 'external_call'; transaction_id: string };
+
+export const transactionHash = (transaction: ChunkTransaction): string =>
+  transaction.kind === 'external_call'
+    ? transaction.transaction_id
+    : transaction.hash;
 
 export interface ReceiptDelta {
   additions: Map<string, string>;
@@ -53,7 +62,7 @@ export function enrichBlock(
   for (const shard of block.shards) {
     for (const tx of shard.chunk?.transactions ?? []) {
       for (const id of tx.outcome.execution_outcome.outcome.receipt_ids) {
-        assign(id, tx.transaction.hash);
+        assign(id, transactionHash(tx.transaction));
       }
     }
   }

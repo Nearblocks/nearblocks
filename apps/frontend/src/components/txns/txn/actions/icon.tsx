@@ -38,6 +38,7 @@ const variants = (action: ActionKind) => {
     case ActionKind.DETERMINISTIC_STATE_INIT:
     case ActionKind.UNIVERSAL_STATE_INIT:
       return { bg: 'bg-lime-background', color: 'text-lime-foreground' };
+    case ActionKind.EXTERNAL_CALL:
     case ActionKind.FUNCTION_CALL:
       return { bg: 'bg-blue-background', color: 'text-blue-foreground' };
     case ActionKind.STAKE:
@@ -114,6 +115,7 @@ export const ActionIcon = ({ action, className }: IconProps) => {
       return <Send className={className} />;
     case ActionKind.STAKE:
       return <Coins className={className} />;
+    case ActionKind.EXTERNAL_CALL:
     case ActionKind.FUNCTION_CALL:
       return <Terminal className={className} />;
     case ActionKind.ADD_KEY:

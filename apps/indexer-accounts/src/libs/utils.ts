@@ -3,7 +3,11 @@ import { createHash } from 'node:crypto';
 
 import { base58 } from '@scure/base';
 
-import { ExecutionStatus } from 'nb-neardata';
+import {
+  ExecutionStatus,
+  ExternalCallTransaction,
+  IndexerTransactionWithOutcome,
+} from 'nb-neardata';
 
 const json = createRequire(import.meta.url)('nb-json');
 
@@ -50,4 +54,20 @@ export const isExecutionSuccess = (status: ExecutionStatus) => {
   }
 
   return false;
+};
+
+export const getStateInitCall = (
+  txn: IndexerTransactionWithOutcome,
+): (ExternalCallTransaction & { stateInit: string }) | null => {
+  const transaction = txn.transaction;
+
+  if (
+    transaction.kind !== 'external_call' ||
+    !transaction.stateInit ||
+    !isExecutionSuccess(txn.outcome.executionOutcome.outcome.status)
+  ) {
+    return null;
+  }
+
+  return { ...transaction, stateInit: transaction.stateInit };
 };

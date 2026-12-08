@@ -1,4 +1,4 @@
-import type { IndexerBlock } from './receipts.js';
+import { type IndexerBlock, transactionHash } from './receipts.js';
 
 type JsonParseContext = { source?: string };
 
@@ -60,9 +60,12 @@ export function validateBlock(
   }
   for (const shard of message.shards) {
     for (const tx of shard.chunk?.transactions ?? []) {
+      const kind: unknown = tx.transaction.kind;
+      const hash: unknown = transactionHash(tx.transaction);
       if (
-        typeof tx.transaction.hash !== 'string' ||
-        !tx.transaction.hash ||
+        (kind !== undefined && kind !== 'signed' && kind !== 'external_call') ||
+        typeof hash !== 'string' ||
+        !hash ||
         !Array.isArray(tx.outcome.execution_outcome.outcome.receipt_ids) ||
         tx.outcome.execution_outcome.outcome.receipt_ids.some(
           (id) => typeof id !== 'string' || !id,

@@ -22,7 +22,6 @@ const env = cleanEnv(process.env, {
 const genesisHeight = env.NETWORK === Network.MAINNET ? 9_820_210 : 42_376_888;
 
 const config: Config = {
-  cacheItems: 300_000,
   dbCa: env.DATABASE_CA,
   dbCert: env.DATABASE_CERT,
   dbKey: env.DATABASE_KEY,

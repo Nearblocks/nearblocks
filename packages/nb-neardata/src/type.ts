@@ -116,14 +116,20 @@ export type ReceiptEnum =
 export type ActionReceipt = {
   Action: {
     actions: Action[];
+    authorizationContext?: AuthorizationContext;
+    creationProtocolVersion?: number;
     gasPrice: string;
     inputDataIds: string[];
     outputDataReceivers: DataReceiver[];
     refundTo?: string;
     signerId: string;
-    signerPublicKey: string;
+    signerPublicKey?: string;
   };
 };
+
+export type AuthorizationContext =
+  | 'ExternalContractCall'
+  | { AccessKey: string };
 
 export type DataReceipt = {
   Data: {
@@ -401,15 +407,26 @@ export type ExecutionProof = {
   hash: string;
 };
 
-export type Transaction = {
+export type Transaction = ExternalCallTransaction | SignedTransaction;
+
+export type SignedTransaction = {
   actions: Action[];
   hash: string;
+  kind?: 'signed';
   nonce: number;
   priorityFee: number;
   publicKey: string;
   receiverId: string;
   signature: string;
   signerId: string;
+};
+
+export type ExternalCallTransaction = {
+  contractId: string;
+  kind: 'external_call';
+  payload: string;
+  stateInit: null | string;
+  transactionId: string;
 };
 
 export type StateChange = {

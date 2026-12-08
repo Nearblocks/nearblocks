@@ -10,6 +10,7 @@ import { List, ListItem, ListLeft, ListRight } from '@/components/list';
 import { SkeletonSlot } from '@/components/skeleton';
 import { useLocale } from '@/hooks/use-locale';
 import { gasFormat, nearFormat } from '@/lib/format';
+import { isCallAction } from '@/lib/txn';
 import { cn } from '@/lib/utils';
 import { Skeleton } from '@/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs';
@@ -41,6 +42,7 @@ export const actionVariant = (action: ActionKind) => {
     case ActionKind.DETERMINISTIC_STATE_INIT:
     case ActionKind.UNIVERSAL_STATE_INIT:
       return { bg: 'bg-lime-background', color: 'text-lime-foreground' };
+    case ActionKind.EXTERNAL_CALL:
     case ActionKind.FUNCTION_CALL:
       return { bg: 'bg-blue-background', color: 'text-blue-foreground' };
     case ActionKind.STAKE:
@@ -120,7 +122,7 @@ const LabelWithTip = ({ label, tip }: { label: string; tip: string }) => (
 
 export const ActionCard = ({ action, expanded, receipt, toggle }: Props) => {
   const actionLabel = useMemo(() => {
-    if (action.action === ActionKind.FUNCTION_CALL) {
+    if (isCallAction(action.action)) {
       const args = argsRecord(action.args);
       if ('method_name' in args) return args.method_name as string;
     }

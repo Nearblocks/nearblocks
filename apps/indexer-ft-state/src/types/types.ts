@@ -45,6 +45,7 @@ export type StateChange<TChange> = {
 
 export type StateChangeCause = {
   receiptHash?: string;
+  transactionId?: string;
   txHash?: string;
   type: string;
 };

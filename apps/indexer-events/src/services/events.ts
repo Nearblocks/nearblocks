@@ -33,6 +33,41 @@ export const storeNEPEvents = async (knex: Knex, message: Message) => {
       const ftEvents: EventDataEvent[] = [];
       const nftEvents: EventDataEvent[] = [];
       const mtEvents: EventDataEvent[] = [];
+      const pushEvents = (
+        outcome: ExecutionOutcomeWithReceipt,
+        receiptId: string,
+      ) => {
+        const data = {
+          blockHeight: message.block.header.height,
+          blockTimestamp: message.block.header.timestampNanosec,
+          contractId: outcome.executionOutcome.outcome.executorId,
+          receiptId,
+          shardId: shard.shardId,
+        };
+
+        for (const event of extractEvents(outcome)) {
+          if (isNep141(event)) {
+            ftEvents.push({ data, event });
+          }
+
+          if (isNep171(event)) {
+            nftEvents.push({ data, event });
+          }
+
+          if (isNep245(event)) {
+            mtEvents.push({ data, event });
+          }
+        }
+      };
+
+      shard.chunk?.transactions.forEach((txn) => {
+        if (
+          txn.transaction.kind === 'external_call' &&
+          isExecutionSuccess(txn.outcome.executionOutcome.outcome.status)
+        ) {
+          pushEvents(txn.outcome, txn.transaction.transactionId);
+        }
+      });
 
       shard.receiptExecutionOutcomes.forEach((outcome) => {
         if (
@@ -40,28 +75,7 @@ export const storeNEPEvents = async (knex: Knex, message: Message) => {
           outcome.executionOutcome.outcome.logs &&
           isExecutionSuccess(outcome.executionOutcome.outcome.status)
         ) {
-          const data = {
-            blockHeight: message.block.header.height,
-            blockTimestamp: message.block.header.timestampNanosec,
-            contractId: outcome.executionOutcome.outcome.executorId,
-            receiptId: outcome.receipt.receiptId,
-            shardId: shard.shardId,
-          };
-          const events = extractEvents(outcome);
-
-          for (const event of events) {
-            if (isNep141(event)) {
-              ftEvents.push({ data, event });
-            }
-
-            if (isNep171(event)) {
-              nftEvents.push({ data, event });
-            }
-
-            if (isNep245(event)) {
-              mtEvents.push({ data, event });
-            }
-          }
+          pushEvents(outcome, outcome.receipt.receiptId);
         }
       });
 

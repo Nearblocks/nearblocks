@@ -50,6 +50,11 @@ export type TransactionProcessing = {
   type: StateChangeCauseView.TransactionProcessing;
 };
 
+export type ExternalCallProcessing = {
+  transactionId: string;
+  type: StateChangeCauseView.ExternalCallProcessing;
+};
+
 export type ReceiptProcessing = {
   receiptHash: string;
   type: StateChangeCauseView.ReceiptProcessing;

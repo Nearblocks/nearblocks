@@ -10,7 +10,12 @@ import {
   isTransferAction,
   isUniversalStateInitAction,
 } from '#libs/guards';
-import { isEthImplicit, isExecutionSuccess, isNearImplicit } from '#libs/utils';
+import {
+  getStateInitCall,
+  isEthImplicit,
+  isExecutionSuccess,
+  isNearImplicit,
+} from '#libs/utils';
 
 type AccountMap = Map<string, Account>;
 
@@ -25,6 +30,22 @@ export const storeAccounts = async (knex: Knex, message: Message) => {
   const accountsToUpdate: AccountMap = new Map();
 
   for (const shard of message.shards) {
+    for (const txn of shard.chunk?.transactions ?? []) {
+      const call = getStateInitCall(txn);
+
+      if (!call) continue;
+
+      accountsToUpdate.delete(call.contractId);
+      accounts.set(
+        call.contractId,
+        getAccountData(
+          call.contractId,
+          message.block.header.timestampNanosec,
+          call.transactionId,
+        ),
+      );
+    }
+
     for (const outcome of shard.receiptExecutionOutcomes) {
       if (
         outcome.receipt &&

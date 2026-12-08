@@ -21,6 +21,7 @@ export enum ActionKind {
   DEPLOY_GLOBAL_CONTRACT = 'DEPLOY_GLOBAL_CONTRACT',
   DEPLOY_GLOBAL_CONTRACT_BY_ACCOUNT_ID = 'DEPLOY_GLOBAL_CONTRACT_BY_ACCOUNT_ID',
   DETERMINISTIC_STATE_INIT = 'DETERMINISTIC_STATE_INIT',
+  EXTERNAL_CALL = 'EXTERNAL_CALL',
   FUNCTION_CALL = 'FUNCTION_CALL',
   STAKE = 'STAKE',
   TRANSFER = 'TRANSFER',
@@ -47,6 +48,7 @@ export enum ReceiptKind {
 export enum StateChangeCauseView {
   ActionReceiptGasReward = 'action_receipt_gas_reward',
   ActionReceiptProcessingStarted = 'action_receipt_processing_started',
+  ExternalCallProcessing = 'external_call_processing',
   InitialState = 'initial_state',
   Migration = 'migration',
   NotWritableToDisk = 'not_writable_to_disk',
