@@ -196,14 +196,15 @@ export const ReceiptInspectRows = ({
                   textClassName="max-w-60"
                 />
                 {showPublicKey &&
-                  receipt?.predecessor_account_id !== 'system' &&
+                  receipt?.public_key &&
+                  receipt.predecessor_account_id !== 'system' &&
                   (!signer || receipt?.predecessor_account_id === signer) && (
                     <span className="flex items-center text-muted-foreground">
                       (
-                      {isQuantumSafeKey(receipt!.public_key) ? (
+                      {isQuantumSafeKey(receipt.public_key) ? (
                         <QuantumSafeBadge
                           className="mx-1"
-                          publicKey={receipt!.public_key}
+                          publicKey={receipt.public_key}
                         />
                       ) : (
                         <Key className="mx-1 size-3.5" />
@@ -216,12 +217,12 @@ export const ReceiptInspectRows = ({
                               receipt!.predecessor_account_id
                             }/keys`}
                           >
-                            {receipt!.public_key}
+                            {receipt.public_key}
                           </Link>
                         </TooltipTrigger>
-                        <TooltipContent>{receipt!.public_key}</TooltipContent>
+                        <TooltipContent>{receipt.public_key}</TooltipContent>
                       </Tooltip>
-                      <Copy text={receipt!.public_key} />)
+                      <Copy text={receipt.public_key} />)
                     </span>
                   )}
               </p>

@@ -23,8 +23,7 @@
     "ethers": "catalog:",
     "lodash-es": "catalog:",
     "nb-prom": "workspace:*",
-    "prom-client": "catalog:",
-    "quick-lru": "7.0.0"
+    "prom-client": "catalog:"
   },
   "devDependencies": {
     "@types/lodash-es": "catalog:",

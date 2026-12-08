@@ -3,7 +3,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Knex } from 'nb-knex';
 
 import { startTestDb } from './test-db.js';
-import { oneBlockMessage } from './test-helpers.js';
+import {
+  externalCallMessage,
+  oneBlockMessage,
+  universalStateInit,
+} from './test-helpers.js';
 
 let db: Knex;
 let container: Awaited<ReturnType<typeof startTestDb>>['container'];
@@ -183,5 +187,42 @@ describe('storeAccounts', () => {
     const row = await db('accounts').where({ account_id: acct }).first();
 
     expect(row?.deleted_by_block_timestamp).toBeNull();
+  });
+
+  it('records a universal account initialized by an external call state init', async () => {
+    const message = externalCallMessage([
+      {
+        contractId: 'ecc-init.testnet',
+        stateInit: universalStateInit('global.testnet', Buffer.alloc(32, 7)),
+        status: { SuccessValue: '' },
+        transactionId: 'ecc1',
+      },
+      {
+        contractId: 'ecc-plain.testnet',
+        stateInit: null,
+        status: { SuccessValue: '' },
+        transactionId: 'ecc2',
+      },
+      {
+        contractId: 'ecc-refused.testnet',
+        stateInit: universalStateInit('global.testnet', Buffer.alloc(32, 8)),
+        status: { Failure: {} },
+        transactionId: 'ecc3',
+      },
+    ]);
+
+    await storeAccounts(db, message);
+
+    const rows = await db('accounts')
+      .whereIn('account_id', [
+        'ecc-init.testnet',
+        'ecc-plain.testnet',
+        'ecc-refused.testnet',
+      ])
+      .select('account_id', 'created_by_receipt_id');
+
+    expect(rows).toEqual([
+      { account_id: 'ecc-init.testnet', created_by_receipt_id: 'ecc1' },
+    ]);
   });
 });

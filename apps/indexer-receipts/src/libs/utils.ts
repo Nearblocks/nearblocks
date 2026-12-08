@@ -9,6 +9,7 @@ import {
   Action,
   DelegateNonce,
   ExecutionStatus,
+  ExternalCallTransaction,
   NonDelegateAction,
   ReceiptEnum,
 } from 'nb-neardata';
@@ -157,6 +158,30 @@ export const unwrapDelegate = (action: Action): NonDelegateAction[] | null => {
   }
 
   return null;
+};
+
+export const mapExternalCallAction = (
+  transaction: ExternalCallTransaction,
+): ReceiptAction => {
+  let jsonArgs = null;
+
+  try {
+    jsonArgs = decodeArgs(transaction.payload);
+  } catch (error) {
+    //
+  }
+
+  return {
+    args: jsonStringify({
+      args_base64: jsonArgs === null ? transaction.payload : null,
+      args_json: jsonArgs,
+      deposit: '0',
+      method_name: '__external_call',
+      state_init: transaction.stateInit,
+    }),
+    kind: ActionKind.EXTERNAL_CALL,
+    rlpHash: null,
+  };
 };
 
 export const mapActionKind = (action: Action): ReceiptAction => {

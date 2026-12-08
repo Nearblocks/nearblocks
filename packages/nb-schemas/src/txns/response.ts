@@ -107,7 +107,7 @@ export type TxnReceipt = {
   block: BlockReceipt;
   outcome: OutcomeReceipt;
   predecessor_account_id: string;
-  public_key: string;
+  public_key: null | string;
   receipt_id: string;
   receipts: TxnReceipt[];
   receiver_account_id: string;
@@ -119,7 +119,7 @@ const txnReceipt: v.GenericSchema<TxnReceipt> = v.object({
   block,
   outcome: outcomeReceipts,
   predecessor_account_id: v.string(),
-  public_key: v.string(),
+  public_key: v.nullable(v.string()),
   receipt_id: v.string(),
   receipts: v.array(v.lazy(() => txnReceipt)),
   receiver_account_id: v.string(),

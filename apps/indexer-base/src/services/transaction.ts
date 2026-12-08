@@ -64,17 +64,44 @@ const getTransactionData = (
   chunkHash: string,
   blockHeader: BlockHeader,
   indexInChunk: number,
-): Transaction => ({
-  block_timestamp: blockHeader.timestampNanosec,
-  converted_into_receipt_id: txn.outcome.executionOutcome.outcome.receiptIds[0],
-  included_in_block_hash: blockHeader.hash,
-  included_in_chunk_hash: chunkHash,
-  index_in_chunk: indexInChunk,
-  receipt_conversion_gas_burnt: txn.outcome.executionOutcome.outcome.gasBurnt,
-  receipt_conversion_tokens_burnt:
-    txn.outcome.executionOutcome.outcome.tokensBurnt,
-  receiver_account_id: txn.transaction.receiverId,
-  shard_id: shardId,
-  signer_account_id: txn.transaction.signerId,
-  transaction_hash: txn.transaction.hash,
-});
+): Transaction => {
+  const outcome = txn.outcome.executionOutcome.outcome;
+  const base = {
+    block_timestamp: blockHeader.timestampNanosec,
+    included_in_block_hash: blockHeader.hash,
+    included_in_chunk_hash: chunkHash,
+    index_in_chunk: indexInChunk,
+    receipt_conversion_gas_burnt: outcome.gasBurnt,
+    receipt_conversion_tokens_burnt: outcome.tokensBurnt,
+    shard_id: shardId,
+  };
+  const transaction = txn.transaction;
+
+  switch (transaction.kind) {
+    case undefined:
+    case 'signed':
+      return {
+        ...base,
+        converted_into_receipt_id: outcome.receiptIds[0],
+        receiver_account_id: transaction.receiverId,
+        signer_account_id: transaction.signerId,
+        transaction_hash: transaction.hash,
+      };
+    case 'external_call':
+      return {
+        ...base,
+        converted_into_receipt_id: transaction.transactionId,
+        receipt_conversion_gas_burnt: 0,
+        receipt_conversion_tokens_burnt: '0',
+        receiver_account_id: transaction.contractId,
+        signer_account_id: transaction.contractId,
+        transaction_hash: transaction.transactionId,
+      };
+    default:
+      throw new Error(
+        `Unknown transaction kind ${
+          (transaction as { kind: unknown }).kind
+        } at block ${blockHeader.height}`,
+      );
+  }
+};

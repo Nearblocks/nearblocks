@@ -2,6 +2,8 @@ import { Knex } from 'nb-knex';
 import {
   Action,
   ExecutionOutcomeWithReceipt,
+  ExternalCallTransaction,
+  IndexerTransactionWithOutcome,
   Receipt as JReceipt,
   Message,
 } from 'nb-neardata';
@@ -10,6 +12,7 @@ import {
   ExecutionOutcome,
   ExecutionOutcomeReceipt,
   Receipt,
+  ReceiptKind,
 } from 'nb-types';
 import { retry } from 'nb-utils';
 
@@ -20,6 +23,7 @@ import {
   jsonStringify,
   mapActionKind,
   mapExecutionStatus,
+  mapExternalCallAction,
   mapReceiptKind,
   unwrapDelegate,
 } from '#libs/utils';
@@ -46,6 +50,7 @@ export const storeExecutionOutcomes = async (knex: Knex, message: Message) => {
         chunkHash,
         message.block.header.hash,
         message.block.header.timestampNanosec,
+        shard.chunk?.transactions ?? [],
         shard.receiptExecutionOutcomes,
       );
 
@@ -135,14 +140,77 @@ export const storeChunkExecutionOutcomes = (
   chunkHash: string,
   blockHash: string,
   blockTimestamp: string,
+  transactions: IndexerTransactionWithOutcome[],
   executionOutcomes: ExecutionOutcomeWithReceipt[],
 ) => {
   const receipts: Receipt[] = [];
   const actions: ActionReceiptAction[] = [];
   const outcomes: ExecutionOutcome[] = [];
   const outcomeReceipts: ExecutionOutcomeReceipt[] = [];
+  const externalCalls = transactions.filter(
+    (
+      txn,
+    ): txn is IndexerTransactionWithOutcome & {
+      transaction: ExternalCallTransaction;
+    } => txn.transaction.kind === 'external_call',
+  );
 
-  executionOutcomes.forEach((executionOutcome, indexInChunk) => {
+  externalCalls.forEach((txn, indexInChunk) => {
+    const { contractId, transactionId } = txn.transaction;
+
+    outcomes.push(
+      getExecutionOutcomeData(
+        shardId,
+        blockTimestamp,
+        indexInChunk,
+        txn.outcome,
+      ),
+    );
+    txn.outcome.executionOutcome.outcome.receiptIds.forEach(
+      (receiptId, receiptIndex) => {
+        outcomeReceipts.push(
+          getExecutionOutcomeReceiptData(
+            transactionId,
+            receiptId,
+            receiptIndex,
+          ),
+        );
+      },
+    );
+    receipts.push({
+      included_in_block_hash: blockHash,
+      included_in_block_timestamp: blockTimestamp,
+      included_in_chunk_hash: chunkHash,
+      index_in_chunk: indexInChunk,
+      originated_from_transaction_hash: transactionId,
+      predecessor_account_id: contractId,
+      public_key: null,
+      receipt_id: transactionId,
+      receipt_kind: ReceiptKind.ACTION,
+      receiver_account_id: contractId,
+      refund_to_account_id: null,
+      shard_id: shardId,
+    });
+
+    const { args, kind, rlpHash } = mapExternalCallAction(txn.transaction);
+
+    actions.push({
+      action_kind: kind,
+      args,
+      index_in_action_receipt: 0,
+      index_in_chunk: indexInChunk,
+      nep518_rlp_hash: rlpHash,
+      receipt_id: transactionId,
+      receipt_included_in_block_timestamp: blockTimestamp,
+      receipt_predecessor_account_id: contractId,
+      receipt_receiver_account_id: contractId,
+      shard_id: shardId,
+    });
+  });
+
+  executionOutcomes.forEach((executionOutcome, outcomeIndex) => {
+    const indexInChunk = externalCalls.length + outcomeIndex;
+
     outcomes.push(
       getExecutionOutcomeData(
         shardId,
@@ -170,7 +238,8 @@ export const storeChunkExecutionOutcomes = (
       const receiptId = executionOutcome.receipt.receiptId;
       const predecessorId = executionOutcome.receipt.predecessorId;
       const receiverId = executionOutcome.receipt.receiverId;
-      const publicKey = executionOutcome.receipt.receipt.Action.signerPublicKey;
+      const publicKey =
+        executionOutcome.receipt.receipt.Action.signerPublicKey ?? null;
       const refundTo = executionOutcome.receipt.receipt.Action.refundTo || null;
 
       receipts.push(

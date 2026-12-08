@@ -18,6 +18,7 @@ import {
   isUniversalStateInitAction,
 } from '#libs/guards';
 import {
+  getStateInitCall,
   isExecutionSuccess,
   isNearImplicit,
   jsonStringify,
@@ -50,6 +51,34 @@ export const storeAccessKeys = async (knex: Knex, message: Message) => {
   const recreatedKeys: RecreatedKeysMap = new Map();
 
   for (const shard of message.shards) {
+    for (const txn of shard.chunk?.transactions ?? []) {
+      const call = getStateInitCall(txn);
+
+      if (!call) continue;
+
+      const stateInit = decodeUniversalStateInit(call.stateInit);
+
+      if (!stateInit) {
+        throw new Error(
+          `Malformed state init in successful external call ${call.transactionId}`,
+        );
+      }
+
+      for (const publicKey of stateInit.access_keys) {
+        addImplicitKey(
+          message.block.header,
+          call.transactionId,
+          call.contractId,
+          publicKey,
+          accessKeys,
+          implicitKeys,
+          accessKeysToUpdate,
+          deletedAccounts,
+          recreatedKeys,
+        );
+      }
+    }
+
     for (const outcome of shard.receiptExecutionOutcomes) {
       if (
         outcome.receipt &&

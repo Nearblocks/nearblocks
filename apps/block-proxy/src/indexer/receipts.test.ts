@@ -203,4 +203,18 @@ describe('receipt enrichment', () => {
       }),
     ).toThrow(ReceiptMapFullError);
   });
+
+  it('maps receipts of an external call to its transaction id', () => {
+    const value = block([receipt('a', ['b'])]);
+    value.shards[0].chunk!.transactions = [
+      {
+        outcome: { execution_outcome: { outcome: { receipt_ids: ['a'] } } },
+        transaction: { kind: 'external_call', transaction_id: 'ecc' },
+      },
+    ];
+    const delta = enrichBlock(value, new Map());
+    expect(delta.missing).toEqual([]);
+    expect(delta.additions.get('a')).toBe('ecc');
+    expect(delta.additions.get('b')).toBe('ecc');
+  });
 });

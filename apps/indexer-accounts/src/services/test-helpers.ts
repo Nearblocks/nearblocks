@@ -41,3 +41,62 @@ export const oneBlockMessage = (receipts: TestReceipt[]): Message =>
       },
     ],
   }) as unknown as Message;
+
+export const universalStateInit = (
+  globalAccountId: string,
+  keyBytes: Buffer,
+): string => {
+  const u32 = (n: number) => {
+    const b = Buffer.alloc(4);
+
+    b.writeUInt32LE(n);
+
+    return b;
+  };
+  const account = Buffer.from(globalAccountId, 'utf8');
+
+  return Buffer.concat([
+    Buffer.from([0, 1, 1]),
+    u32(account.length),
+    account,
+    u32(0),
+    u32(1),
+    Buffer.from([0]),
+    keyBytes,
+  ]).toString('base64');
+};
+
+type TestExternalCall = {
+  contractId: string;
+  stateInit: null | string;
+  status: Record<string, unknown>;
+  transactionId: string;
+};
+
+export const externalCallMessage = (calls: TestExternalCall[]): Message =>
+  ({
+    block: { header: { height: 1, timestampNanosec: ts(0) } },
+    shards: [
+      {
+        chunk: {
+          transactions: calls.map((c) => ({
+            outcome: {
+              executionOutcome: {
+                id: c.transactionId,
+                outcome: { receiptIds: [], status: c.status },
+              },
+              receipt: null,
+            },
+            transaction: {
+              contractId: c.contractId,
+              kind: 'external_call',
+              payload: '',
+              stateInit: c.stateInit,
+              transactionId: c.transactionId,
+            },
+          })),
+        },
+        receiptExecutionOutcomes: [],
+      },
+    ],
+  }) as unknown as Message;

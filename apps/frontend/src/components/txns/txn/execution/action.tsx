@@ -4,7 +4,8 @@ import { useContext, useMemo } from 'react';
 
 import type { ActionReceipt, TxnReceipt } from 'nb-schemas';
 import type { JsonData } from 'nb-schemas/src/common';
-import { ActionKind } from 'nb-types';
+
+import { isCallAction } from '@/lib/txn';
 
 import { Action, argsRecord } from '../actions/action';
 import { ReceiptIcon } from '../actions/icon';
@@ -48,7 +49,7 @@ export const ReceiptAction = ({
     let argsValue: JsonData | undefined;
     let argsBase64: string | undefined;
 
-    if (action.action === ActionKind.FUNCTION_CALL) {
+    if (isCallAction(action.action)) {
       if (!method && typeof wrapper.method_name === 'string') {
         method = wrapper.method_name;
       }
@@ -65,10 +66,9 @@ export const ReceiptAction = ({
       argsBase64,
       argsValue,
       hasArgs: hasJsonValue(argsValue),
-      layers:
-        action.action === ActionKind.FUNCTION_CALL
-          ? FUNCTION_ARGS_LAYERS
-          : ACTION_ARGS_LAYERS,
+      layers: isCallAction(action.action)
+        ? FUNCTION_ARGS_LAYERS
+        : ACTION_ARGS_LAYERS,
       method,
     };
   }, [action]);

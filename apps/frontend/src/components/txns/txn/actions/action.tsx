@@ -40,6 +40,23 @@ export const Action = ({
   const { t } = useLocale('txns');
   const args = argsRecord(action.args);
 
+  if (action.action === ActionKind.EXTERNAL_CALL) {
+    return (
+      <span className="flex flex-wrap items-center gap-1 text-body-sm">
+        {t('actions.externalCall')}{' '}
+        <Badge variant="blue">
+          <code>{action.method || '__external_call'}</code>
+        </Badge>{' '}
+        {t('actions.on')}{' '}
+        <AccountLink
+          account={receiver}
+          hideCopy={hideCopy}
+          textClassName="max-w-32 sm:max-w-40"
+        />
+      </span>
+    );
+  }
+
   if (action.action === ActionKind.FUNCTION_CALL) {
     return (
       <span className="flex flex-wrap items-center gap-1 text-body-sm">

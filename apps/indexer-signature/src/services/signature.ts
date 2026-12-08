@@ -142,7 +142,9 @@ export const getChunkExecutions = (
         'SuccessReceiptId' in outcome.executionOutcome.outcome.status &&
         outcome.receipt &&
         outcome.receipt.receipt &&
-        'Action' in outcome.receipt.receipt
+        'Action' in outcome.receipt.receipt &&
+        outcome.receipt.receipt.Action.authorizationContext !==
+          'ExternalContractCall'
       ) {
         const signer = outcome.receipt.receipt.Action.signerId;
         const predecessorId = outcome.receipt.predecessorId;
@@ -157,6 +159,12 @@ export const getChunkExecutions = (
             methods.includes(action.FunctionCall.methodName)
           ) {
             const args = decodeArgs<Sign>(action.FunctionCall.args);
+
+            if (!publicKey) {
+              throw new Error(
+                `Missing signer public key for receipt ${receiptId}`,
+              );
+            }
 
             receipts.push({
               account_id: signer,

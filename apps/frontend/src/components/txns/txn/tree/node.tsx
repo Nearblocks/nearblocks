@@ -3,6 +3,7 @@
 import type { TxnReceipt } from 'nb-schemas';
 import { ActionKind } from 'nb-types';
 
+import { isCallAction } from '@/lib/txn';
 import { cn } from '@/lib/utils';
 import { Skeleton } from '@/ui/skeleton';
 
@@ -27,7 +28,7 @@ type Props = {
 const actionLabel = (receipt: TxnReceipt): string => {
   const action = receipt.actions[0];
   if (!action) return ActionKind.UNKNOWN;
-  if (action.action === ActionKind.FUNCTION_CALL) {
+  if (isCallAction(action.action)) {
     const args = argsRecord(action.args);
     if ('method_name' in args) return String(args.method_name);
   }

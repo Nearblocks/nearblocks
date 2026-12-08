@@ -36,40 +36,63 @@ export const storeStakingData = async (knex: Knex, message: Message) => {
 const storeChunkData = async (knex: Knex, shard: Shard, block: BlockHeader) => {
   const events: StakingEvent[] = [];
 
+  const pushEvents = (contract: string, receipt: string, logs: string[]) => {
+    logs.forEach((log) => {
+      const event = matchEvents(log);
+
+      if (event) {
+        events.push({
+          absolute_shares: event.totalShares ?? null,
+          absolute_unstaked_amount: event.totalUnstaked ?? null,
+          account: event.account ?? null,
+          amount: event.amount ?? null,
+          block_height: block.height,
+          block_timestamp: block.timestampNanosec,
+          contract,
+          contract_shares: event.contractShares ?? null,
+          contract_staked: event.contractStaked ?? null,
+          delta_shares: event.shares ?? null,
+          epoch_id: block.epochId,
+          index_in_chunk: 0, // placeholder; actual value will be set later
+          receipt_id: receipt,
+          shard_id: 0, // placeholder; actual value will be set later
+          type: event.type,
+        });
+      }
+    });
+  };
+
+  shard.chunk?.transactions.forEach((txn) => {
+    const outcome = txn.outcome.executionOutcome.outcome;
+
+    if (
+      txn.transaction.kind === 'external_call' &&
+      isStakingPool(txn.transaction.contractId) &&
+      isExecutionSuccess(outcome.status)
+    ) {
+      pushEvents(
+        txn.transaction.contractId,
+        txn.transaction.transactionId,
+        outcome.logs,
+      );
+    }
+  });
+
   shard.receiptExecutionOutcomes.forEach((outcome) => {
     const contract = outcome.receipt?.receiverId;
 
     if (
       outcome.receipt &&
+      contract &&
       isStakingPool(contract) &&
       outcome.executionOutcome.outcome.logs.length &&
       isExecutionSuccess(outcome.executionOutcome.outcome.status)
     ) {
-      const receipt = outcome.receipt.receiptId;
-
-      outcome.executionOutcome.outcome.logs.forEach((log) => {
-        const event = matchEvents(log);
-
-        if (event) {
-          events.push({
-            absolute_shares: event.totalShares ?? null,
-            absolute_unstaked_amount: event.totalUnstaked ?? null,
-            account: event.account ?? null,
-            amount: event.amount ?? null,
-            block_height: block.height,
-            block_timestamp: block.timestampNanosec,
-            contract: contract!,
-            contract_shares: event.contractShares ?? null,
-            contract_staked: event.contractStaked ?? null,
-            delta_shares: event.shares ?? null,
-            epoch_id: block.epochId,
-            index_in_chunk: 0, // placeholder; actual value will be set later
-            receipt_id: receipt,
-            shard_id: 0, // placeholder; actual value will be set later
-            type: event.type,
-          });
-        }
-      });
+      pushEvents(
+        contract,
+        outcome.receipt.receiptId,
+        outcome.executionOutcome.outcome.logs,
+      );
     }
   });
 

@@ -57,6 +57,7 @@ export const Overview = ({
   const { t } = useLocale('txns');
   const network = useConfig((s) => s.config.network);
   const txn = !loading && txnPromise ? use(txnPromise) : null;
+  const isExternalCall = txn?.actions?.[0]?.action === ActionKind.EXTERNAL_CALL;
   const fts = !loading && txnFTsPromise ? use(txnFTsPromise) : null;
   const mts = !loading && txnMTsPromise ? use(txnMTsPromise) : null;
   const nfts = !loading && txnNFTsPromise ? use(txnNFTsPromise) : null;
@@ -302,6 +303,21 @@ export const Overview = ({
                           account={realSender ?? txn.signer_account_id}
                           textClassName="max-w-60"
                         />
+                        {isExternalCall && (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Badge
+                                className="inline-flex cursor-help items-center gap-1 px-1.5 py-0.5 text-body-xs"
+                                variant="gray"
+                              >
+                                {t('overview.externalCall')}
+                              </Badge>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {t('overview.externalCallTip')}
+                            </TooltipContent>
+                          </Tooltip>
+                        )}
                         {realSender && (
                           <Tooltip>
                             <TooltipTrigger asChild>
@@ -498,8 +514,12 @@ export const Overview = ({
                   {() =>
                     txn ? (
                       <span className="flex items-center gap-1">
-                        {gasFormat(txn.actions_agg.gas_attached)} Tgas
-                        <span className="text-muted-foreground">|</span>
+                        {!isExternalCall && (
+                          <>
+                            {gasFormat(txn.actions_agg.gas_attached)} Tgas
+                            <span className="text-muted-foreground">|</span>
+                          </>
+                        )}
                         {gasFormat(txn.outcomes_agg.gas_used)} Tgas
                       </span>
                     ) : (
@@ -510,38 +530,40 @@ export const Overview = ({
               </p>
             </ListRight>
           </ListItem>
-          <ListItem>
-            <ListLeft className="flex items-center gap-1">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <RiQuestionLine className="size-4" />
-                </TooltipTrigger>
-                <TooltipContent>{t('overview.burntGasTip')}</TooltipContent>
-              </Tooltip>
-              {t('overview.burntGas')}
-            </ListLeft>
-            <ListRight>
-              <p>
-                <SkeletonSlot
-                  fallback={<Skeleton className="w-30" />}
-                  loading={!!loading}
-                >
-                  {() =>
-                    txn ? (
-                      <span className="flex items-center gap-1">
-                        {gasFormat(txn.receipt_conversion_gas_burnt)} Tgas
-                        <span className="text-muted-foreground">|</span>
-                        <NearCircle className="size-4" />
-                        {nearFormat(txn.receipt_conversion_tokens_burnt)}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">N/A</span>
-                    )
-                  }
-                </SkeletonSlot>
-              </p>
-            </ListRight>
-          </ListItem>
+          {!isExternalCall && (
+            <ListItem>
+              <ListLeft className="flex items-center gap-1">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <RiQuestionLine className="size-4" />
+                  </TooltipTrigger>
+                  <TooltipContent>{t('overview.burntGasTip')}</TooltipContent>
+                </Tooltip>
+                {t('overview.burntGas')}
+              </ListLeft>
+              <ListRight>
+                <p>
+                  <SkeletonSlot
+                    fallback={<Skeleton className="w-30" />}
+                    loading={!!loading}
+                  >
+                    {() =>
+                      txn ? (
+                        <span className="flex items-center gap-1">
+                          {gasFormat(txn.receipt_conversion_gas_burnt)} Tgas
+                          <span className="text-muted-foreground">|</span>
+                          <NearCircle className="size-4" />
+                          {nearFormat(txn.receipt_conversion_tokens_burnt)}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">N/A</span>
+                      )
+                    }
+                  </SkeletonSlot>
+                </p>
+              </ListRight>
+            </ListItem>
+          )}
         </List>
       </CardContent>
     </Card>

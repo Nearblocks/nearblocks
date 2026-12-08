@@ -213,7 +213,7 @@ const buildShardRows = (
     if (!layout && !isFtContract(state, contract)) continue;
 
     const write: StorageWrite = {
-      causeReceiptHash: change.cause.receiptHash,
+      causeReceiptHash: change.cause.receiptHash ?? change.cause.transactionId,
       key: Buffer.from(change.change.keyBase64, 'base64'),
       value: update ? Buffer.from(change.change.valueBase64, 'base64') : null,
     };

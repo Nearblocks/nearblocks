@@ -1,9 +1,15 @@
+import { base58 } from '@scure/base';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { Knex } from 'nb-knex';
 
 import { startTestDb } from './test-db.js';
-import { implicitPublicKey, oneBlockMessage } from './test-helpers.js';
+import {
+  externalCallMessage,
+  implicitPublicKey,
+  oneBlockMessage,
+  universalStateInit,
+} from './test-helpers.js';
 
 let db: Knex;
 let container: Awaited<ReturnType<typeof startTestDb>>['container'];
@@ -397,5 +403,58 @@ describe('storeAccessKeys', () => {
 
     expect(row?.deleted_by_block_timestamp).toBeNull();
     expect(row?.created_by_receipt_id).toBe('restore-transfer');
+  });
+
+  it('records full-access keys from an external call state init', async () => {
+    const keyBytes = Buffer.alloc(32, 9);
+    const message = externalCallMessage([
+      {
+        contractId: 'ecc-keys.testnet',
+        stateInit: universalStateInit('global.testnet', keyBytes),
+        status: { SuccessValue: '' },
+        transactionId: 'ecc-k1',
+      },
+      {
+        contractId: 'ecc-keys-refused.testnet',
+        stateInit: universalStateInit('global.testnet', keyBytes),
+        status: { Failure: {} },
+        transactionId: 'ecc-k2',
+      },
+    ]);
+
+    await storeAccessKeys(db, message);
+
+    const rows = await db('access_keys')
+      .whereIn('account_id', ['ecc-keys.testnet', 'ecc-keys-refused.testnet'])
+      .select(
+        'account_id',
+        'public_key',
+        'permission_kind',
+        'created_by_receipt_id',
+      );
+
+    expect(rows).toEqual([
+      {
+        account_id: 'ecc-keys.testnet',
+        created_by_receipt_id: 'ecc-k1',
+        permission_kind: 'FULL_ACCESS',
+        public_key: `ed25519:${base58.encode(keyBytes)}`,
+      },
+    ]);
+  });
+
+  it('throws on a malformed external call state init', async () => {
+    const message = externalCallMessage([
+      {
+        contractId: 'ecc-bad.testnet',
+        stateInit: Buffer.from([9]).toString('base64'),
+        status: { SuccessValue: '' },
+        transactionId: 'ecc-bad',
+      },
+    ]);
+
+    await expect(storeAccessKeys(db, message)).rejects.toThrow(
+      'Malformed state init in successful external call ecc-bad',
+    );
   });
 });

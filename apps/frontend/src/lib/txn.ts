@@ -1,3 +1,5 @@
+import { ActionKind } from 'nb-types';
+
 export type NearPrice = {
   closing: boolean;
   date: string;
@@ -9,6 +11,9 @@ type Action = {
   method: null | string;
 };
 
+export const isCallAction = (action: string) =>
+  action === ActionKind.FUNCTION_CALL || action === ActionKind.EXTERNAL_CALL;
+
 export const actionMethod = (actions: Action[]) => {
   const count = actions?.length || 0;
 
@@ -17,7 +22,7 @@ export const actionMethod = (actions: Action[]) => {
 
   const action = actions[0];
 
-  if (action.action === 'FUNCTION_CALL') {
+  if (isCallAction(action.action)) {
     return action.method ?? 'Unknown';
   }
 

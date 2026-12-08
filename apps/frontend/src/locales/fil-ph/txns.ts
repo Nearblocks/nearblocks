@@ -17,6 +17,7 @@ export const txns = {
     deployGlobalContract: 'Deploy Global Contract',
     deposit: 'Deposit',
     depositToReserve: 'Deposit to Reserve',
+    externalCall: 'External call',
     for: 'For',
     from: 'From',
     fundGasKey: 'Fund Gas Key',
@@ -87,6 +88,9 @@ export const txns = {
     deposit: 'Deposit Value:',
     depositTip:
       'Sum of all NEAR tokens transferred from the Signing account to the Receiver account. This includes tokens sent in a Transfer(s), and as deposits on Function Call action(s)',
+    externalCall: 'External call',
+    externalCallTip:
+      'Unsigned call (NEP-667): the contract ran it directly and paid the fee itself',
     fee: 'Transaction Fee:',
     feeTip: 'Total fee paid in NEAR to execute this transaction',
     fiatCurrentTip: 'Value at current NEAR price of {{price}}',

@@ -1,8 +1,6 @@
-import { Action } from 'nb-neardata';
 import { AccessKeyPermissionKind, ActionKind, Network } from 'nb-types';
 
 export type Config = {
-  cacheItems: number;
   dbCa: string;
   dbCert: string;
   dbKey: string;
@@ -15,29 +13,6 @@ export type Config = {
   network: Network;
   sentryDsn?: string;
   startBlockHeight: number;
-};
-
-export type ActionReceipt = {
-  Action: {
-    actions: Action[];
-    gasPrice: string;
-    inputDataIds: string[];
-    outputDataReceivers: DataReceiver[];
-    signerId: string;
-    signerPublicKey: string;
-  };
-};
-
-export type DataReceiver = {
-  dataId: string;
-  receiverId: string;
-};
-
-export type DataReceipt = {
-  Data: {
-    data: string;
-    dataId: string;
-  };
 };
 
 export type ReceiptAction = {

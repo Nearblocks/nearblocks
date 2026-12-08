@@ -21,6 +21,7 @@ import { isExecutionSuccess } from '#libs/utils';
 import {
   AccountBalance,
   ActionReceiptGasReward,
+  ExternalCallProcessing,
   ReceiptProcessing,
   StateChange,
   TransactionProcessing,
@@ -114,8 +115,15 @@ const getStateChanges = (
         result.validators.push(account);
         break;
       }
+      case StateChangeCauseView.ExternalCallProcessing:
       case StateChangeCauseView.TransactionProcessing: {
-        const { txHash } = stateChange.cause as TransactionProcessing;
+        const cause = stateChange.cause as
+          | ExternalCallProcessing
+          | TransactionProcessing;
+        const txHash =
+          cause.type === StateChangeCauseView.ExternalCallProcessing
+            ? cause.transactionId
+            : cause.txHash;
 
         if (result.transactions.has(txHash)) {
           throw new Error(
@@ -231,6 +239,36 @@ const getValidatorChanges = async (
   return result;
 };
 
+const getTxnAccounts = (
+  txn: IndexerTransactionWithOutcome,
+  block: BlockHeader,
+) => {
+  const transaction = txn.transaction;
+
+  switch (transaction.kind) {
+    case undefined:
+    case 'signed':
+      return {
+        affectedAccount: transaction.signerId,
+        involvedAccount:
+          transaction.receiverId === 'system' ? null : transaction.receiverId,
+        txnHash: transaction.hash,
+      };
+    case 'external_call':
+      return {
+        affectedAccount: transaction.contractId,
+        involvedAccount: null,
+        txnHash: transaction.transactionId,
+      };
+    default:
+      throw new Error(
+        `Unknown transaction kind ${
+          (transaction as { kind: unknown }).kind
+        } at block ${block.height}`,
+      );
+  }
+};
+
 const getTxnChanges = async (
   txns: IndexerTransactionWithOutcome[],
   balanceChanges: Map<string, AccountBalance>,
@@ -239,13 +277,10 @@ const getTxnChanges = async (
   const result: BalanceEvent[] = [];
 
   for (const txn of txns) {
-    const affectedAccount = txn.transaction.signerId;
-    const involvedAccount =
-      txn.transaction.receiverId === 'system'
-        ? null
-        : txn.transaction.receiverId;
-
-    const txnHash = txn.transaction.hash;
+    const { affectedAccount, involvedAccount, txnHash } = getTxnAccounts(
+      txn,
+      block,
+    );
     const changesAfterTxn = balanceChanges.get(txnHash);
 
     if (changesAfterTxn) {
@@ -257,7 +292,10 @@ const getTxnChanges = async (
 
       balanceChanges.delete(txnHash);
 
-      if (isExecutionSuccess(txn.outcome.executionOutcome.outcome.status)) {
+      if (
+        txn.transaction.kind === 'external_call' ||
+        isExecutionSuccess(txn.outcome.executionOutcome.outcome.status)
+      ) {
         result.push({
           affected_account_id: affectedAccount,
           block_height: block.height,
