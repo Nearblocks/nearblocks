@@ -219,6 +219,22 @@ describe('evaluate', () => {
     ).toBe(false);
   });
 
+  it('counts repeated events of one receipt and account once', async () => {
+    await balances('multi.near', '00', 12, 1);
+
+    for (let repeat = 0; repeat < 3; repeat++) {
+      await events('multi.near', '00', 12, 1);
+    }
+
+    await evaluate('multi.near', UNTIL);
+
+    const row = await layout('multi.near');
+
+    expect(row?.status).toBe('decided');
+    expect(prefixOf(row)).toBe('00');
+    expect(Number(row?.score)).toBe(1);
+  });
+
   it('keeps a decided layout when the later result is ambiguous', async () => {
     await balances('tok.near', '00', 60, 1);
     await events('tok.near', '00', 60, 1);
