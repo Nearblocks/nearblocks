@@ -88,6 +88,30 @@ describe('wrap.near near_withdraw (block 99738773)', () => {
   });
 });
 
+describe('contract deleted with its balances (block 83331877)', () => {
+  it('zeroes the balances deleted together with the contract code', () => {
+    const contract = 'nfterc20contract.someothernewname.testnet';
+    const state = ftState(contract);
+    const result = buildBlock(
+      extractMessage(fixture('nfterc20-deletion-83331877.json')),
+      state,
+    );
+
+    expect(
+      result.rows.map((row) => [
+        row.affected_account_id,
+        row.absolute_amount,
+        row.key_prefix.toString('hex'),
+      ]),
+    ).toEqual([
+      ['someothernewname.testnet', '0', '61'],
+      ['nftcontract.someothernewname.testnet', '0', '61'],
+    ]);
+    expect(result.redeployed).toEqual(new Set([contract]));
+    expect(state.contracts.has(contract)).toBe(false);
+  });
+});
+
 describe('extractMessage code actions', () => {
   it('keeps global deploys and uses of a successful receipt', () => {
     const extracted = extractMessage(

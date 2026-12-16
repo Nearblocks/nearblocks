@@ -195,12 +195,32 @@ export const resolveCandidate = (
   };
 };
 
+const collectClassifiedDeletions = (
+  state: CodeState,
+  shards: FTShard[],
+): Set<string> => {
+  const classified = new Set<string>();
+
+  for (const shard of shards) {
+    for (const change of shard.stateChanges as StateChange<unknown>[]) {
+      if (!isDataDeletion(change)) continue;
+
+      if (isFtContract(state, change.change.accountId)) {
+        classified.add(change.change.accountId);
+      }
+    }
+  }
+
+  return classified;
+};
+
 const buildShardRows = (
   state: CodeState,
   shard: FTShard,
   block: FTMessage['block']['header'],
   rows: FTStateBalance[],
   contracts: Set<string>,
+  classified: Set<string>,
 ) => {
   for (const change of shard.stateChanges as StateChange<unknown>[]) {
     const update = isDataUpdate(change);
@@ -210,7 +230,13 @@ const buildShardRows = (
     const contract = change.change.accountId;
     const layout = getLayout(contract);
 
-    if (!layout && !isFtContract(state, contract)) continue;
+    if (
+      !layout &&
+      !isFtContract(state, contract) &&
+      !(isDataDeletion(change) && classified.has(contract))
+    ) {
+      continue;
+    }
 
     const write: StorageWrite = {
       causeReceiptHash: change.cause.receiptHash ?? change.cause.transactionId,
@@ -256,6 +282,7 @@ export const buildBlock = (
   const redeployed = new Set<string>();
   const contracts = new Set<string>();
   const rows: FTStateBalance[] = [];
+  const classified = collectClassifiedDeletions(state, message.shards);
 
   applyResolved(state, changes, header.height, resolved);
 
@@ -264,7 +291,7 @@ export const buildBlock = (
   }
 
   for (const shard of message.shards) {
-    buildShardRows(state, shard, header, rows, contracts);
+    buildShardRows(state, shard, header, rows, contracts, classified);
   }
 
   return { changes, contracts, redeployed, rows };

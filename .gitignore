@@ -17,6 +17,7 @@ build
 # other
 dist/
 .bos
+apps/indexer-ft-state/scripts/
 
 # misc
 .DS_Store

@@ -1,0 +1,82 @@
+{
+  "block": {
+    "header": {
+      "hash": "7B9Qx4QCr6XPZC5Byr6HofnP46axBHPkkfnoRVSATvG",
+      "height": 83331877,
+      "prev_hash": "AM1y3CZ3YZ9og7aofCRzQSKuv8v7cpShDmAHTXkF63pU",
+      "timestamp_nanosec": "1645426895719047325"
+    }
+  },
+  "shards": [
+    {
+      "shard_id": 3,
+      "state_changes": [
+        {
+          "cause": {
+            "receipt_hash": "H7gSoGuFqphMS6yKNmuXyZfuwE2drXPZKyFERRQZ3k6A",
+            "type": "receipt_processing"
+          },
+          "change": {
+            "account_id": "nfterc20contract.someothernewname.testnet"
+          },
+          "type": "account_deletion"
+        },
+        {
+          "cause": {
+            "receipt_hash": "H7gSoGuFqphMS6yKNmuXyZfuwE2drXPZKyFERRQZ3k6A",
+            "type": "receipt_processing"
+          },
+          "change": {
+            "account_id": "nfterc20contract.someothernewname.testnet"
+          },
+          "type": "contract_code_deletion"
+        },
+        {
+          "cause": {
+            "receipt_hash": "H7gSoGuFqphMS6yKNmuXyZfuwE2drXPZKyFERRQZ3k6A",
+            "type": "receipt_processing"
+          },
+          "change": {
+            "account_id": "nfterc20contract.someothernewname.testnet",
+            "key_base64": "U1RBVEU="
+          },
+          "type": "data_deletion"
+        },
+        {
+          "cause": {
+            "receipt_hash": "H7gSoGuFqphMS6yKNmuXyZfuwE2drXPZKyFERRQZ3k6A",
+            "type": "receipt_processing"
+          },
+          "change": {
+            "account_id": "nfterc20contract.someothernewname.testnet",
+            "key_base64": "YRgAAABzb21lb3RoZXJuZXduYW1lLnRlc3RuZXQ="
+          },
+          "type": "data_deletion"
+        },
+        {
+          "cause": {
+            "receipt_hash": "H7gSoGuFqphMS6yKNmuXyZfuwE2drXPZKyFERRQZ3k6A",
+            "type": "receipt_processing"
+          },
+          "change": {
+            "account_id": "nfterc20contract.someothernewname.testnet",
+            "key_base64": "YSQAAABuZnRjb250cmFjdC5zb21lb3RoZXJuZXduYW1lLnRlc3RuZXQ="
+          },
+          "type": "data_deletion"
+        },
+        {
+          "cause": {
+            "receipt_hash": "H7gSoGuFqphMS6yKNmuXyZfuwE2drXPZKyFERRQZ3k6A",
+            "type": "receipt_processing"
+          },
+          "change": {
+            "account_id": "nfterc20contract.someothernewname.testnet",
+            "key_base64": "bQ=="
+          },
+          "type": "data_deletion"
+        }
+      ],
+      "receipt_execution_outcomes": []
+    }
+  ]
+}

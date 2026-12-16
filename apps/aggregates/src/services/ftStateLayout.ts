@@ -63,9 +63,9 @@ const cursorTimestamp = async (): Promise<null | string> => {
 const eventCounts = async (contract: string, until: string) => {
   const { rows: totals } = await knex.raw<Raw<{ total: string }>>(
     `
-      SELECT COUNT(*)::TEXT AS total
+      SELECT COUNT(DISTINCT receipt_id || '|' || affected_account_id)::TEXT AS total
       FROM (
-        SELECT 1
+        SELECT receipt_id, affected_account_id
         FROM ft_events
         WHERE contract_account_id = ? AND block_timestamp <= ?
         ORDER BY block_timestamp DESC

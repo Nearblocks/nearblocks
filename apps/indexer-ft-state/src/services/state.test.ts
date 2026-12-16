@@ -4,6 +4,7 @@ import { createCodeState } from '#services/code';
 import { buildBlock, resolveCandidate } from '#services/state';
 import {
   borshKey,
+  codeDeletion,
   codeUpdate,
   deletion,
   ftCode,
@@ -124,6 +125,66 @@ describe('buildBlock', () => {
       affected_account_id: 'a.near',
       key_prefix: Buffer.from('61', 'hex'),
     });
+  });
+
+  it('records the deletions of a contract whose code is deleted in the same block', () => {
+    const state = ftState('gone.near');
+    const result = buildBlock(
+      message(5, [
+        shard(0, [
+          codeDeletion(0, 'gone.near'),
+          deletion(1, 'gone.near', borshKey('61', 'a.near')),
+          deletion(2, 'gone.near', borshKey('61', 'b.near')),
+        ]),
+      ]),
+      state,
+    );
+
+    expect(
+      result.rows.map((row) => [
+        row.affected_account_id,
+        row.absolute_amount,
+        row.index_in_chunk,
+        row.key_prefix.toString('hex'),
+      ]),
+    ).toEqual([
+      ['a.near', '0', 1, '61'],
+      ['b.near', '0', 2, '61'],
+    ]);
+    expect(result.changes.deletes.size).toBe(1);
+    expect(state.contracts.has('gone.near')).toBe(false);
+  });
+
+  it('records the deletions of a contract redeployed with other code in the same block', () => {
+    const result = buildBlock(
+      message(5, [
+        shard(0, [
+          codeUpdate(0, 'swap.near', plainCode()),
+          deletion(1, 'swap.near', borshKey('00', 'a.near')),
+        ]),
+      ]),
+      ftState('swap.near'),
+    );
+
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({
+      absolute_amount: '0',
+      affected_account_id: 'a.near',
+    });
+  });
+
+  it('ignores deletions of a contract that is not classified FT', () => {
+    const result = buildBlock(
+      message(5, [
+        shard(0, [
+          codeDeletion(0, 'dex.near'),
+          deletion(1, 'dex.near', borshKey('61', 'a.near')),
+        ]),
+      ]),
+      createCodeState([]),
+    );
+
+    expect(result.rows).toEqual([]);
   });
 
   it('ignores values that are not 16 bytes and keys without an account', () => {
