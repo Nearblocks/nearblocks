@@ -54,6 +54,33 @@ describe('createGlobalFetcher', () => {
   });
 });
 
+describe('createGlobalFetcher empty and missing code', () => {
+  it('accepts a global contract deployed with empty code', async () => {
+    stub(
+      answer({
+        result: {
+          code_base64: '',
+          hash: 'GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn',
+        },
+      }),
+    );
+
+    expect(
+      await createGlobalFetcher('http://rpc').byHash(
+        'GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn',
+      ),
+    ).toBe('');
+  });
+
+  it('still fails when the answer has no code field', async () => {
+    stub(answer({ result: { hash: 'h1' } }));
+
+    await expect(
+      createGlobalFetcher('http://rpc').byHash('h1'),
+    ).rejects.toThrow('no code');
+  });
+});
+
 describe('createAuditRpc', () => {
   it('reads the total supply at a block', async () => {
     const fetchMock = stub(answer({ result: { result: encode('1234') } }));
