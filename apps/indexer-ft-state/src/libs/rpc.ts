@@ -101,7 +101,7 @@ const queryCode = async (
   const result = await send(url, 'query', { ...params, finality: 'final' });
   const code = result.code_base64;
 
-  if (typeof code !== 'string' || !code) {
+  if (typeof code !== 'string') {
     throw new RpcError('transport', `rpc ${params.request_type}: no code`);
   }
 

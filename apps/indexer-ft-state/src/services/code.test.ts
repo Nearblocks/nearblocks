@@ -304,6 +304,18 @@ describe('resolveGlobals', () => {
     );
   });
 
+  it('classifies a global contract with empty code as not FT', async () => {
+    const hash = 'GKot5hBsd81kMupNCXHaqbhv3huEbxAFMLnpcX2hniwn';
+    const { fetcher } = fakeFetcher({ [`hash:${hash}`]: '' });
+    const resolved = await resolveGlobals(
+      createCodeState([]),
+      message(10, [shard(0, [], [use('a.near', `hash:${hash}`)])]),
+      fetcher,
+    );
+
+    expect(resolved).toEqual(new Map([[`hash:${hash}`, false]]));
+  });
+
   it('does not fetch codes that are already known', async () => {
     const state = createCodeState([
       {
