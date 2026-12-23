@@ -77,6 +77,7 @@ export type CodeAction =
 
 export type FTOutcome = {
   actions: CodeAction[];
+  receiptId: string;
   receiverId: string;
 };
 

@@ -112,6 +112,43 @@ describe('contract deleted with its balances (block 83331877)', () => {
   });
 });
 
+describe('local code replaced by a global contract (block 224864015)', () => {
+  it('keeps the account classified FT through the global account', () => {
+    const contract = '4-fttest.fttst.testnet';
+    const state = createCodeState([
+      {
+        block_height: 1,
+        is_ft: true,
+        kind: 'global_account',
+        ref: null,
+        subject: 'fttst.testnet',
+      },
+      {
+        block_height: 1,
+        is_ft: true,
+        kind: 'contract',
+        ref: null,
+        subject: contract,
+      },
+    ]);
+    const result = buildBlock(
+      extractMessage(fixture('fttst-global-switch-224864015.json')),
+      state,
+    );
+
+    expect(state.contracts.get(contract)).toEqual({
+      isFt: true,
+      ref: 'account:fttst.testnet',
+    });
+    expect(result.changes.deletes.size).toBe(0);
+    expect(result.changes.upserts.get(`contract:${contract}`)).toMatchObject({
+      is_ft: true,
+      ref: 'account:fttst.testnet',
+    });
+    expect(result.redeployed).toEqual(new Set([contract]));
+  });
+});
+
 describe('extractMessage code actions', () => {
   it('keeps global deploys and uses of a successful receipt', () => {
     const extracted = extractMessage(
@@ -131,6 +168,7 @@ describe('extractMessage code actions', () => {
           { hash: 'hash1', type: 'use_global' },
           { accountId: 'g.near', type: 'use_global_account' },
         ],
+        receiptId: 'r1',
         receiverId: 'global.near',
       },
     ]);

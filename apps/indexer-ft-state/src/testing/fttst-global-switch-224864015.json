@@ -1,0 +1,78 @@
+{
+  "block": {
+    "header": {
+      "hash": "4se42pSZsDSdX2kYsiWg2MSRCKhwBHnGSHew42XxdQ5X",
+      "height": 224864015,
+      "prev_hash": "F58VB8DWnEqfJBfE1Yo2L5AkKc8gfessvo55HwQdr8b9",
+      "timestamp_nanosec": "1764249248367672890"
+    }
+  },
+  "shards": [
+    {
+      "shard_id": 10,
+      "state_changes": [
+        {
+          "cause": {
+            "receipt_hash": "D6HTYWGwsXNSxvkW23JJn3SLS2GmfP2mAJsqoskK76t2",
+            "type": "receipt_processing"
+          },
+          "change": {
+            "account_id": "4-fttest.fttst.testnet"
+          },
+          "type": "contract_code_deletion"
+        }
+      ],
+      "receipt_execution_outcomes": [
+        {
+          "receipt": {
+            "predecessor_id": "4-fttest.fttst.testnet",
+            "priority": 0,
+            "receipt": {
+              "Action": {
+                "actions": [
+                  {
+                    "UseGlobalContractByAccountId": {
+                      "account_id": "fttst.testnet"
+                    }
+                  },
+                  {
+                    "FunctionCall": {
+                      "args": "eyJub19yZWdpc3RyYXRpb24iOmZhbHNlfQ==",
+                      "deposit": "1",
+                      "gas": 100000000000000,
+                      "method_name": "migrate"
+                    }
+                  },
+                  {
+                    "FunctionCall": {
+                      "args": "eyJwdWJsaWNfa2V5IjoiQzNqWGhrR2hFeDg4R2o3WEt0VXppSktYRUJNUmFKNjdiV0ZreEppa1Z4WjIifQ==",
+                      "deposit": "1",
+                      "gas": 100000000000000,
+                      "method_name": "delete_key"
+                    }
+                  }
+                ],
+                "gas_price": "100000000",
+                "input_data_ids": [],
+                "is_promise_yield": false,
+                "output_data_receivers": [],
+                "signer_id": "4-fttest.fttst.testnet",
+                "signer_public_key": "ed25519:C3jXhkGhEx88Gj7XKtUziJKXEBMRaJ67bWFkxJikVxZ2"
+              }
+            },
+            "receipt_id": "D6HTYWGwsXNSxvkW23JJn3SLS2GmfP2mAJsqoskK76t2",
+            "receiver_id": "4-fttest.fttst.testnet"
+          },
+          "execution_outcome": {
+            "outcome": {
+              "status": {
+                "SuccessReceiptId": "8hEfCLA42myab6tRHdvhcMH5kugSpSeSkDwVd5VB7egw"
+              }
+            }
+          },
+          "tx_hash": "HCM16iQeshTMj4ijWFtbiyuM4ajWWoNQiYBgYPPjSxQm"
+        }
+      ]
+    }
+  ]
+}
