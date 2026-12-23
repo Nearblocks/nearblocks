@@ -142,7 +142,7 @@ export const codeDeletion = (
 export const outcome = (
   receiverId: string,
   ...actions: CodeAction[]
-): FTOutcome => ({ actions, receiverId });
+): FTOutcome => ({ actions, receiptId: 'receipt', receiverId });
 
 export const shard = (
   shardId: number,

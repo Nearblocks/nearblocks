@@ -279,6 +279,10 @@ export const applyShardCode = (
   shard: FTShard,
   touched: Set<string>,
 ) => {
+  const replaced = new Set<string>();
+  const replacedBy = (receiptId: string, contract: string) =>
+    `${receiptId}|${contract}`;
+
   for (const outcome of shard.receiptExecutionOutcomes) {
     for (const action of outcome.actions) {
       applyAction(
@@ -289,6 +293,13 @@ export const applyShardCode = (
         action,
         touched,
       );
+
+      if (
+        action.type === 'use_global' ||
+        action.type === 'use_global_account'
+      ) {
+        replaced.add(replacedBy(outcome.receiptId, outcome.receiverId));
+      }
     }
   }
 
@@ -303,6 +314,11 @@ export const applyShardCode = (
       const contract = change.change.accountId;
 
       touched.add(contract);
+
+      if (replaced.has(replacedBy(change.cause.receiptHash ?? '', contract))) {
+        continue;
+      }
+
       setDirect(state, changes, blockHeight, contract, false);
     }
   }

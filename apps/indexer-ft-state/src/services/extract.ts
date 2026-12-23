@@ -108,7 +108,11 @@ const extractOutcome = (
 
   if (!actions.length || !outcome.receipt) return null;
 
-  return { actions, receiverId: outcome.receipt.receiverId };
+  return {
+    actions,
+    receiptId: outcome.receipt.receiptId,
+    receiverId: outcome.receipt.receiverId,
+  };
 };
 
 const extractStateChanges = (

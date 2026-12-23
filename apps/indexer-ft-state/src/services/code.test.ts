@@ -54,6 +54,123 @@ const fakeFetcher = (codes: Record<string, string>) => {
   return { calls, fetcher };
 };
 
+describe('applyShardCode local code replaced by a global contract', () => {
+  const globals = [
+    {
+      block_height: 1,
+      is_ft: true,
+      kind: 'global_account' as const,
+      ref: null,
+      subject: 'g.near',
+    },
+  ];
+
+  it('keeps the global classification when the old code is deleted in the same block', () => {
+    const state = createCodeState(globals);
+    const { changes, touched } = run(
+      state,
+      shard(
+        0,
+        [codeDeletion(0, 'moved.near')],
+        [
+          outcome('moved.near', {
+            accountId: 'g.near',
+            type: 'use_global_account',
+          }),
+        ],
+      ),
+    );
+
+    expect(state.contracts.get('moved.near')).toEqual({
+      isFt: true,
+      ref: 'account:g.near',
+    });
+    expect(changes.deletes.size).toBe(0);
+    expect([...changes.upserts.values()]).toEqual([
+      {
+        block_height: 10,
+        is_ft: true,
+        kind: 'contract',
+        ref: 'account:g.near',
+        subject: 'moved.near',
+      },
+    ]);
+    expect(touched.has('moved.near')).toBe(true);
+  });
+
+  it('removes the classification when another receipt deletes the code in the same block', () => {
+    const state = createCodeState(globals);
+    const { changes } = run(
+      state,
+      shard(
+        0,
+        [
+          {
+            ...codeDeletion(0, 'moved.near'),
+            cause: { receiptHash: 'later', type: 'receipt_processing' },
+          },
+        ],
+        [
+          outcome('moved.near', {
+            accountId: 'g.near',
+            type: 'use_global_account',
+          }),
+        ],
+      ),
+    );
+
+    expect(isFtContract(state, 'moved.near')).toBe(false);
+    expect(changes.deletes.has('contract:moved.near')).toBe(true);
+  });
+
+  it('still removes the classification when only the code is deleted', () => {
+    const state = createCodeState([
+      ...globals,
+      {
+        block_height: 1,
+        is_ft: true,
+        kind: 'contract' as const,
+        ref: null,
+        subject: 'gone.near',
+      },
+    ]);
+
+    run(state, shard(0, [codeDeletion(0, 'gone.near')]));
+
+    expect(isFtContract(state, 'gone.near')).toBe(false);
+  });
+
+  it('does not keep another contract that only loses its code', () => {
+    const state = createCodeState([
+      ...globals,
+      {
+        block_height: 1,
+        is_ft: true,
+        kind: 'contract' as const,
+        ref: null,
+        subject: 'gone.near',
+      },
+    ]);
+
+    run(
+      state,
+      shard(
+        0,
+        [codeDeletion(0, 'gone.near')],
+        [
+          outcome('moved.near', {
+            accountId: 'g.near',
+            type: 'use_global_account',
+          }),
+        ],
+      ),
+    );
+
+    expect(isFtContract(state, 'gone.near')).toBe(false);
+    expect(isFtContract(state, 'moved.near')).toBe(true);
+  });
+});
+
 describe('applyShardCode', () => {
   it('classifies a direct deploy of FT code', () => {
     const state = createCodeState([]);
