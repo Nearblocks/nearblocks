@@ -41,7 +41,11 @@ type Done = {
   supply: bigint;
 };
 
-type Outcome = { kind: 'retry' } | { kind: 'skipped' } | Done;
+type Outcome =
+  | { kind: 'absent' }
+  | { kind: 'retry' }
+  | { kind: 'skipped' }
+  | Done;
 
 const deferred = new Map<string, number>();
 
@@ -237,6 +241,10 @@ const compare = async (
   try {
     supply = await rpc.totalSupply(contract, block);
   } catch (error) {
+    if (error instanceof RpcError && error.kind === 'absent') {
+      return { kind: 'absent' };
+    }
+
     if (error instanceof RpcError && error.kind === 'unsupported') {
       return { kind: 'skipped' };
     }
@@ -252,7 +260,10 @@ const compare = async (
     try {
       return { actual: await rpc.balanceOf(contract, sample.account, block) };
     } catch (error) {
-      if (error instanceof RpcError && error.kind === 'unsupported') {
+      if (
+        error instanceof RpcError &&
+        (error.kind === 'unsupported' || error.kind === 'absent')
+      ) {
         return { dropped: true as const };
       }
 
@@ -328,6 +339,18 @@ const report = async (
     fingerprint: ['ft-state-audit-mismatch', job.contract],
     level: 'warning',
   });
+};
+
+const markAbsent = async (db: Knex, job: VerificationRow) => {
+  await recordVerdict(db, job.contract, {
+    attempts: job.attempts,
+    blockHeight: job.block_height,
+    matched: 0,
+    mismatched: 0,
+    samples: 0,
+    status: 'absent',
+  });
+  audit.auditsTotal.inc({ status: 'absent' });
 };
 
 const skip = async (db: Knex, job: VerificationRow) => {
@@ -431,6 +454,12 @@ export const tick = async (db: Knex, rpc: AuditRpc): Promise<boolean> => {
 
   if (outcome.kind === 'retry') {
     deferContract(job.contract);
+
+    return true;
+  }
+
+  if (outcome.kind === 'absent') {
+    await markAbsent(db, job);
 
     return true;
   }

@@ -324,6 +324,21 @@ describe('block-exact audit', () => {
     expect(sentryCalls()).toHaveLength(0);
   });
 
+  it('marks a deleted contract absent instead of failing the tick', async () => {
+    const state = fake();
+
+    await token('deleted.near', HOLDERS);
+    state.supplyErrors['deleted.near'] = new RpcError(
+      'absent',
+      'UNKNOWN_ACCOUNT',
+    );
+
+    await expect(tick(db, rpcOf(state))).resolves.toBe(true);
+
+    expect((await verification('deleted.near')).status).toBe('absent');
+    expect(await tick(db, rpcOf(fake()))).toBe(false);
+  });
+
   it('skips a contract whose ft_total_supply is not supported', async () => {
     const state = fake();
 
