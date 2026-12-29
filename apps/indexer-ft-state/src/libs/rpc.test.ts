@@ -124,6 +124,22 @@ describe('createAuditRpc', () => {
     });
   });
 
+  it('maps a deleted contract account to an absent error without retrying', async () => {
+    const fetchMock = stub(
+      answer({
+        error: {
+          cause: { name: 'UNKNOWN_ACCOUNT' },
+          name: 'HANDLER_ERROR',
+        },
+      }),
+    );
+
+    await expect(
+      createAuditRpc('http://rpc').totalSupply('gone.testnet', 283583800),
+    ).rejects.toMatchObject({ kind: 'absent', name: 'RpcError' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('maps a garbage collected block to a block error without retrying', async () => {
     const fetchMock = stub(
       answer({ error: { cause: { name: 'GARBAGE_COLLECTED_BLOCK' } } }),

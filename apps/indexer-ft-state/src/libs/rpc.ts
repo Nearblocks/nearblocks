@@ -4,13 +4,14 @@ import { AuditRpc, GlobalFetcher } from '#types/types';
 
 const TIMEOUT_MS = 30_000;
 const PROBE_DEPTH = 200;
+const ABSENT_ERRORS = new Set(['NO_CONTRACT_CODE', 'UNKNOWN_ACCOUNT']);
 const BLOCK_ERRORS = new Set([
   'GARBAGE_COLLECTED_BLOCK',
   'NOT_SYNCED_YET',
   'UNKNOWN_BLOCK',
 ]);
 
-export type RpcErrorKind = 'block' | 'transport' | 'unsupported';
+export type RpcErrorKind = 'absent' | 'block' | 'transport' | 'unsupported';
 
 export class RpcError extends Error {
   readonly kind: RpcErrorKind;
@@ -51,7 +52,11 @@ const once = async (
     const name = body.error.cause?.name ?? body.error.name ?? '';
 
     throw new RpcError(
-      BLOCK_ERRORS.has(name) ? 'block' : 'transport',
+      ABSENT_ERRORS.has(name)
+        ? 'absent'
+        : BLOCK_ERRORS.has(name)
+          ? 'block'
+          : 'transport',
       `rpc ${method} failed: ${name || body.error.message || 'unknown error'}`,
     );
   }
